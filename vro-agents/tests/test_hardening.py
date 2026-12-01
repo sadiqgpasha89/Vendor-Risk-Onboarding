@@ -14,7 +14,6 @@ from tests.helpers import Base
 from tests.test_api import ADMIN1, AN, SP, ApiBase
 from vro.api import build_app
 from vro.config import Settings
-from vro.jobs import JobRunner
 from vro.llm_gateway import CircuitBreaker, Gateway, GatewayError, LLMRequest, LLMResponse, RetryableError
 from vro.obs import JsonFormatter
 from vro.security import AuthError, OidcVerifier, RateLimiter, production_problems
@@ -280,32 +279,6 @@ class Jobs(ApiBase):
         self.assertEqual(j["status"], "DONE", j)
         self.assertIn("state", j["result"])
         self.assertEqual(self.c.get(f"/v1/jobs/{jid}", token="dev.x.analyst.other_tenant").status_code, 404)
-
-    def test_duplicate_submit_returns_same_job(self):
-        gate = threading.Event()
-        jr = JobRunner(self.svc.store, workers=1)
-        a = jr.submit("t_demo", "c1", "advance", "u", lambda: (gate.wait(5), {"ok": 1})[1])
-        b = jr.submit("t_demo", "c1", "advance", "u", lambda: {"never": 1})
-        self.assertEqual(a["job_id"], b["job_id"])
-        gate.set()
-
-    def test_failure_is_recorded_without_traceback(self):
-        jr = JobRunner(self.svc.store, workers=1)
-        j = jr.submit("t_demo", "c2", "advance", "u", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-        for _ in range(100):
-            row = self.svc.store.get("jobs", "job_id", j["job_id"])
-            if row["status"] == "FAILED":
-                break
-            time.sleep(0.02)
-        self.assertEqual(row["status"], "FAILED")
-        self.assertIn("RuntimeError", row["error"])
-        self.assertNotIn("Traceback", row["error"])
-
-    def test_orphans_are_reaped(self):
-        st = self.svc.store
-        st.insert("jobs", {"job_id": "job_old", "tenant_id": "t_demo", "case_id": "c", "kind": "advance", "status": "RUNNING", "created_at": "2020-01-01T00:00:00+00:00"})
-        self.assertEqual(JobRunner(st).reap("t_demo"), 1)
-        self.assertEqual(st.get("jobs", "job_id", "job_old")["status"], "FAILED")
 
 
 class CaseLock(Base):

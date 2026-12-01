@@ -76,6 +76,34 @@ spec:
       topologySpreadConstraints:
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: vro-api}}}
 ---
+# Workers run the queued jobs. Scale with load; per-tenant concurrency is bounded by JOB_TENANT_CONCURRENCY.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: vro-worker, labels: {app: vro-worker}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: vro-worker}}
+  template:
+    metadata: {labels: {app: vro-worker}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 45          # longer than JOB_DRAIN_S (30)
+      containers:
+        - name: worker
+          image: registry.example.com/vro-agents:0.2.0
+          command: ["python", "-m", "vro.worker"]
+          envFrom: [{configMapRef: {name: vro-config}}, {secretRef: {name: vro-secrets}}]
+          livenessProbe:
+            exec: {command: ["python", "-c", "import os,sys,time; sys.exit(time.time()-os.path.getmtime('/tmp/vro-worker-alive')>120)"]}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources: {requests: {cpu: 500m, memory: 1Gi}, limits: {cpu: "2", memory: 3Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: tmp, mountPath: /tmp}, {name: sanctions-config, mountPath: /etc/vro, readOnly: true}]
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
+        - {name: sanctions-config, configMap: {name: vro-sanctions-sources}}
+---
 apiVersion: v1
 kind: Service
 metadata: {name: vro-api}
@@ -112,7 +140,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: vro-api}
 spec:
-  podSelector: {matchLabels: {app: vro-api}}
+  podSelector: {matchExpressions: [{key: app, operator: In, values: [vro-api, vro-worker]}]}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:

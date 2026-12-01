@@ -89,7 +89,7 @@ class CrossTenant(ApiBase):
         view = self.c.get(f"/v1/cases/{cid}", token=AN).json()
         did, vid = view["documents"][0]["doc_id"], view["case"]["vendor_id"]
         job = self.c.post(f"/v1/cases/{cid}/actions/advance?async=1", json_body={}, token=AN).json()["job_id"]
-        self.svc.jobs.pool.shutdown(wait=True)                 # let the background job finish before counting audit events
+        self.wait_for_job(job)                                  # let the background job finish before counting audit events
 
         def other(role):
             return f"dev.u_{role}.{role}.t_other"

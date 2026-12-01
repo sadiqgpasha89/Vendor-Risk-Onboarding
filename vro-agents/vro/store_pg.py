@@ -251,8 +251,11 @@ class PgStore:
         rows = self.query(sql, params)
         return rows[0] if rows else None
 
-    def execute(self, sql: str, params: Iterable = ()) -> None:
-        self._run(sql, params)
+    def execute(self, sql: str, params: Iterable = ()) -> int:
+        """Returns the number of rows changed."""
+        p = tuple(params)
+        with self._conn() as c:
+            return c.execute(translate_sql(sql, bool(p)), p if p else None).rowcount
 
     # ---- audit chain ----------------------------------------------------------------------------------------------
     def audit(self, tenant_id: str | None, actor: str, actor_type: str, action: str, entity_type: str,

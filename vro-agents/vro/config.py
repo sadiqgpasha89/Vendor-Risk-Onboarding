@@ -76,7 +76,17 @@ class Settings:
     trusted_proxies: int = field(default_factory=lambda: int(_f("TRUSTED_PROXY_COUNT", 0)))     # hops of X-Forwarded-For to trust
     allowed_hosts: str = field(default_factory=lambda: os.environ.get("ALLOWED_HOSTS", ""))     # comma-separated Host allow-list
     api_threads: int = field(default_factory=lambda: int(_f("API_THREADS", 32)))
-    job_workers: int = field(default_factory=lambda: int(_f("JOB_WORKERS", 4)))
+    job_workers: int = field(default_factory=lambda: int(_f("JOB_WORKERS", 4)))                     # threads per worker process
+    # "queue": case advancement, re-screening and sweeps go to workers (always in production). "inline": run in the request (local/test default).
+    job_mode: str = field(default_factory=lambda: os.environ.get("VRO_JOB_MODE", ""))
+    # worker threads inside the API process (local convenience); -1 = automatic: JOB_WORKERS outside production, 0 in production
+    job_embedded_workers: int = field(default_factory=lambda: int(_f("JOB_EMBEDDED_WORKERS", -1)))
+    job_max_attempts: int = field(default_factory=lambda: int(_f("JOB_MAX_ATTEMPTS", 5)))
+    job_lease_s: float = field(default_factory=lambda: _f("JOB_LEASE_S", 60))
+    job_backoff_s: float = field(default_factory=lambda: _f("JOB_BACKOFF_S", 5))
+    job_drain_s: float = field(default_factory=lambda: _f("JOB_DRAIN_S", 30))
+    job_tenant_concurrency: int = field(default_factory=lambda: int(_f("JOB_TENANT_CONCURRENCY", 4)))
+    job_max_queued_per_tenant: int = field(default_factory=lambda: int(_f("JOB_MAX_QUEUED_PER_TENANT", 1000)))
     log_level: str = field(default_factory=lambda: os.environ.get("LOG_LEVEL", "INFO"))
     policy_dir: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_DIR", str(ROOT / "policy")))
     policy_pack: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_PACK", "default"))
@@ -120,6 +130,13 @@ class Settings:
     dev_auth: bool = field(default_factory=lambda: os.environ.get("VRO_DEV_AUTH", "1") == "1")
 
     def __post_init__(self) -> None:
+        if is_production(self.app_env):
+            self.job_mode = "queue"
+        self.job_mode = self.job_mode or "inline"
+        if self.job_mode not in ("inline", "queue"):
+            raise ValueError(f"VRO_JOB_MODE must be inline or queue, not {self.job_mode!r}")
+        if self.job_embedded_workers < 0:
+            self.job_embedded_workers = 0 if is_production(self.app_env) else self.job_workers
         self.platform_tenant = self.platform_tenant or ("t_demo" if self.app_env in LOCAL_ENVS else "")
         self.sanctions_profile = self.sanctions_profile or ("demo" if self.app_env in LOCAL_ENVS else "approved")
         defaults = {"ollama": ("llama3.2:3b", "llama3.1:8b", "qwen2.5:14b"),

@@ -52,6 +52,19 @@ def expect(base: str, status: int, method: str, path: str, token: str = "", body
     return raw
 
 
+def wait_for_state(base: str, cid: str, state: str, timeout_s: float = 90) -> dict:
+    """With a job queue the workflow advances in a worker, so poll."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        view = json.loads(call(base, "GET", f"/v1/cases/{cid}", ANALYST)[1])
+        if view["case"]["state"] == state and view["documents"]:
+            print(f"ok  case reached {state}")
+            return view
+        if time.monotonic() > deadline:
+            raise SystemExit(f"FAIL case stayed in {view['case']['state']}, expected {state}")
+        time.sleep(0.5)
+
+
 def run(base: str) -> None:
     expect(base, 200, "GET", "/healthz")
     ready = json.loads(expect(base, 200, "GET", "/readyz"))
@@ -59,19 +72,19 @@ def run(base: str) -> None:
     assert b"Vendor Risk Onboarding" in expect(base, 200, "GET", "/"), "UI not served"
     expect(base, 401, "GET", "/v1/cases")
     cid = json.loads(expect(base, 201, "POST", "/v1/dev/scenarios/clean_t2/load", SPONSOR))["case_id"]
-    view = json.loads(expect(base, 200, "GET", f"/v1/cases/{cid}", ANALYST))
-    assert view["case"]["state"] == "TIERING" and view["documents"], view["case"]
+    expect(base, 200, "GET", f"/v1/cases/{cid}", ANALYST)
+    wait_for_state(base, cid, "TIERING")
     decision = {"decision": "CONFIRM", "rationale": "smoke test confirms the proposed tier"}
     expect(base, 403, "POST", f"/v1/cases/{cid}/gates/G2", ANALYST, decision)
-    out = json.loads(expect(base, 200, "POST", f"/v1/cases/{cid}/gates/G2", SENIOR, decision))
-    assert out["state"] == "HUMAN_REVIEW", out
+    expect(base, 200, "POST", f"/v1/cases/{cid}/gates/G2", SENIOR, decision)
+    wait_for_state(base, cid, "HUMAN_REVIEW")
     expect(base, 200, "GET", f"/v1/cases/{cid}/packet", ANALYST)
     assert json.loads(expect(base, 200, "GET", f"/v1/cases/{cid}/audit", ANALYST))["events"], "no audit events"
     assert any(c["case_id"] == cid for c in json.loads(expect(base, 200, "GET", "/v1/cases", ANALYST))["cases"])
     print("SMOKE PASSED")
 
 
-def serve_and_run() -> None:
+def serve_and_run(queue: bool = False) -> None:
     cmd = docker_command()
     assert cmd[:3] == ["python", "-m", "uvicorn"], cmd
     with socket.socket() as s:
@@ -81,7 +94,8 @@ def serve_and_run() -> None:
     cmd[cmd.index("--host") + 1] = "127.0.0.1"
     cmd[cmd.index("--port") + 1] = str(port)
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**os.environ, "APP_ENV": "local", "VRO_DEV_AUTH": "1", "LLM_PROVIDER": "rules", "VRO_DB_PATH": str(Path(tmp) / "smoke.db")}
+        env = {**os.environ, "APP_ENV": "local", "VRO_DEV_AUTH": "1", "LLM_PROVIDER": "rules", "VRO_DB_PATH": str(Path(tmp) / "smoke.db"),
+               "VRO_JOB_MODE": "queue" if queue else "inline"}
         log = Path(tmp) / "api.log"
         with log.open("w") as out:
             p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT)
@@ -108,7 +122,11 @@ def main(argv=None) -> None:
     ap.add_argument("--url", default="http://127.0.0.1:8000")
     ap.add_argument("--serve", action="store_true")
     a = ap.parse_args(argv)
-    serve_and_run() if a.serve else run(a.url.rstrip("/"))
+    if a.serve:
+        serve_and_run()
+        serve_and_run(queue=True)
+    else:
+        run(a.url.rstrip("/"))
 
 
 if __name__ == "__main__":

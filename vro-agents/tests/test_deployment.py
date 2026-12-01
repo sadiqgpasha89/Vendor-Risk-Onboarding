@@ -1,4 +1,5 @@
 """Guards against the launch path drifting: Dockerfile, Compose, Makefiles, Kubernetes probes and the smoke test must target one application."""
+import importlib.util
 import re
 import shutil
 import unittest
@@ -43,9 +44,12 @@ class LaunchPath(unittest.TestCase):
     @unittest.skipUnless(IN_REPO, "repository root not present (running inside the image)")
     def test_root_compose_builds_the_canonical_app_with_only_importable_services(self):
         services = yaml.safe_load((REPO / "docker-compose.yml").read_text())["services"]
-        self.assertEqual(set(services), {"api", "db", "redis"})
+        self.assertEqual(set(services), {"api", "worker", "db", "redis"})
         self.assertEqual(services["api"]["build"]["context"], "./vro-agents")
         self.assertNotIn("command", services["api"])               # the image CMD is what runs
+        worker = services["worker"]
+        self.assertEqual(worker["image"], services["api"]["image"])
+        self.assertTrue(importlib.util.find_spec(worker["command"][2]), "the worker module must exist")
         for name, s in services.items():
             self.assertIn("healthcheck", s, name)
 

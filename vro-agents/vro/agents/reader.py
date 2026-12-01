@@ -94,10 +94,10 @@ def run_for_doc(svc: Services, case: dict, doc: dict) -> dict:
         claims = extraction_to_claims(ex, doc, vendor)
         res = AgentResult(status="OK" if claims else "INSUFFICIENT_EVIDENCE", claims=claims, flags=ex.flags, confidence=0.9 if claims else 0.0)
         p = persist_result(svc, case, "A4", res)
-        svc.store.update("documents", "doc_id", doc["doc_id"], {"processed": 1})
         return {"doc_id": doc["doc_id"], "doc_type": doc["doc_type"], "claims": len(p["claim_ids"]), "dropped": len(p["dropped"]), "flags": ex.flags}
 
-    return run_agent(svc, case, "A4", {"doc": doc["doc_id"], "sha": doc["sha256"]}, work)
+    return run_agent(svc, case, "A4", {"doc": doc["doc_id"], "sha": doc["sha256"]}, work,
+                     on_success=lambda: svc.store.update("documents", "doc_id", doc["doc_id"], {"processed": 1}))
 
 
 def run(svc: Services, case: dict) -> list[dict]:

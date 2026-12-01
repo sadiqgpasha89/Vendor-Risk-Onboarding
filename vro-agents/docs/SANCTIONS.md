@@ -70,5 +70,5 @@ HTTP equivalents: `GET /v1/admin/sanctions`, `POST /v1/admin/sanctions/{version}
 Every activation or refresh re-screens live cases in all tenants. A human decision is carried forward only when the same subject matches a
 byte-identical entry of the same source; otherwise the old result is marked superseded (kept as history), and a G1 review task or AML question
 records the list versions and stale decisions. A confirmed match on a later-stage case suspends the vendor. Approvals also re-check that the
-case was screened against the versions currently active, so a missed fan-out cannot let a stale screening through. Fan-out runs inside the
-import request.
+case was screened against the versions currently active, so a missed fan-out cannot let a stale screening through. In queue mode
+the fan-out is one `rescreen` job per tenant; otherwise it runs inside the import request.

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 from ..config import Settings
+from ..jobs import JobQueue
 from ..ledger import Ledger
 from ..llm_gateway import Gateway
 from ..policy import PolicyEngine
@@ -44,8 +45,15 @@ class Services:
         self.retrieval = RetrievalIndex(self.store, make_embedder(self.settings))
         self.gateway = gateway or Gateway(self.settings, self.store)
         self.sanctions = sanctions or SanctionsRegistry(self.store, self.settings)
+        self.jobs = JobQueue.from_settings(self.store, self.settings)
         self.tools = ToolRegistry(self.store)
         self._register_tools()
+
+    def refresh_policy(self) -> None:
+        """Follow a policy pack activated by another process."""
+        active = self.store.flag("policy_pack", "")
+        if active and active != self.policy.pack_name:
+            self.reload_policy(active)
 
     def reload_policy(self, pack: str | None = None) -> None:
         self.policy.reload(pack)
@@ -79,6 +87,9 @@ class Services:
                                                  user=json.dumps(context, default=str), tier="mid", agent="A12", case_id=c.case_id,
                                                  context={**context, "kind": kind}))
         body, _ = language_safety(resp.data["body"])
+        same = self.store.one("SELECT draft_id FROM drafts WHERE case_id=? AND kind=? AND body=? AND status='DRAFT'", (c.case_id, kind, body))
+        if same:                                             # a repeated job must not pile up identical drafts
+            return {"draft_id": same["draft_id"]}
         did = new_id("dr_")
         self.store.insert("drafts", {"draft_id": did, "tenant_id": c.tenant_id, "case_id": c.case_id, "kind": kind, "body": body,
                                      "status": "DRAFT", "created_at": iso(now())})

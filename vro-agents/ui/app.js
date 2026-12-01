@@ -296,6 +296,21 @@ function timelineTab(v) {
     h("table", {}, h("thead", {}, h("tr", {}, ["#", "When", "Actor", "Action", "Detail"].map((x) => h("th", {}, x)))), h("tbody", {}, v.timeline.map((e) => h("tr", {}, h("td", { class: "small" }, e.seq), h("td", { class: "small" }, fmt(e.ts)), h("td", {}, e.actor, " ", badge(e.actor_type)), h("td", { class: "mono small" }, e.action), h("td", { class: "small mono" }, JSON.stringify(e.payload).slice(0, 220)))))));
 }
 
+// With a job queue a worker moves the case on: while it is in an automated stage, re-render when it changes.
+function followProgress(v, hash) {
+  const c = v.case, open = v.tasks.some((t) => t.status === "OPEN");
+  const automated = ["NEW", "INTAKE_REVIEW", "SCREENING", "TIERING", "ASSESSMENT", "VERIFICATION"].includes(c.state) && !open && !c.context.screening_blocked;
+  if (!automated) return;
+  setTimeout(async () => {
+    if (location.hash !== hash) return;
+    try {
+      const next = await api("GET", "/v1/cases/" + c.case_id);
+      if (next.case.state !== c.state || next.tasks.length !== v.tasks.length) return render();
+    } catch (e) { return; }
+    followProgress(v, hash);
+  }, 2500);
+}
+
 async function viewCase(app, cid, tab) {
   tab = tab || "overview";
   const reload = () => render();
@@ -304,6 +319,7 @@ async function viewCase(app, cid, tab) {
   app.append(h("div", { class: "row" }, h("div", { class: "grow" }, h("h1", {}, c.intake.legal_name), h("div", { class: "small muted" }, `${cid} · requester ${c.requester_id} · created ${fmt(c.created_at)}`)), stateBadge(c.state),
     c.emergency ? badge("EMERGENCY", "sev-HIGH") : null, c.conditional_expires ? badge("conditional until " + c.conditional_expires, "st-STALE") : null), stepper(c));
   app.append(nextStepPanel(v, reload));
+  followProgress(v, location.hash);
   const tabs = [["overview", "Overview"], ["screening", "Screening"], ["documents", "Documents"], ["claims", "Claims"], ["findings", `Findings (${v.findings.length})`], ["questions", "Questions & drafts"], ["timeline", "Timeline"], ["packet", "Approval packet"]];
   app.append(h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, label]) => h("a", { class: "tab " + (k === tab ? "on" : ""), role: "tab", href: `#/case/${cid}/${k}` }, label))));
   const body = h("div", { style: "padding-top:12px" }); app.append(body);
