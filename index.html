@@ -232,33 +232,34 @@ Residual                  14.5  (LOW by number alone)
     <div class="card"><h3>Detect injection</h3><p>Seven instruction-pattern families are removed and raised as a HIGH document-integrity finding.</p></div>
     <div class="card"><h3>Tool-less Reader</h3><p>The agent that reads untrusted text has no tools. Worst case: a wrong extraction that must still survive validation and verification.</p></div>
     <div class="card"><h3>Sandboxed PDF worker</h3><p>Separate resource-limited process, page cap, OCR fallback, quarantine on crash.</p></div>
-    <div class="card"><h3>LLM gateway</h3><p>Redaction, per-case budget by tier, circuit breaker, global kill switch, replay cassettes.</p></div>
+    <div class="card"><h3>LLM gateway</h3><p>Redaction, budgets per case and tenant stored in the database, circuit breaker, global kill switch, release gate for live models.</p></div>
     <div class="card"><h3>Tamper-evident audit</h3><p>Hash-chained audit log, DB triggers block updates and deletes, JWT with RS256/ES256 only.</p></div>
   </div>
 </section>
 
 <section id="evidence">
   <h2>Evals are merge gates</h2>
-  <p class="sub">Fifteen gates run in about three seconds. A change to prompts, policy, scoring or matching must keep them all green.</p>
+  <p class="sub">Fifteen evaluation gates run in seconds. A change to prompts, policy, scoring or matching must keep them all green.</p>
   <div class="stats">
     <div class="stat"><b>1.00</b><span>sanctions recall (592 cases)</span></div>
     <div class="stat"><b>0 / 12</b><span>injection attacks succeeded</span></div>
     <div class="stat"><b>0.0</b><span>verifier false-trust (865 trials)</span></div>
     <div class="stat"><b>14</b><span>end-to-end synthetic scenarios</span></div>
-    <div class="stat"><b>168</b><span>tests in the suite</span></div>
+    <div class="stat"><b>302</b><span>tests in CI, none skipped</span></div>
   </div>
-  <p class="callout" style="margin-top:18px">These come from synthetic data with a deterministic rules provider standing in for the model. They show the <em>structure</em> works, not that a real model on real vendor documents would score 1.0.</p>
+  <p class="callout" style="margin-top:18px">Figures from the CI run of 1 December 2026. They come from synthetic data with a deterministic rules provider standing in for the model. They show the <em>structure</em> works, not that a real model on real vendor documents would score 1.0.</p>
 </section>
 
 <section id="honest">
-  <h2>What is real, and what is not</h2>
+  <h2>What is tested, and what is not</h2>
+  <p class="sub">Status on 1 December 2026. "Tested" means automated checks in CI on synthetic data, not a production deployment.</p>
   <div class="two">
-    <div class="card"><h3>Built and exercised</h3>
-      <ul class="ok"><li>Workflow engine, gates, segregation of duties, policy packs</li><li>Scoring/tiering, sanctions matcher, ownership aggregation</li><li>Claim ledger, validators, staleness rules</li><li>Sanitisation, injection detection, audit chain</li></ul></div>
-    <div class="card"><h3>Written, not verified live</h3>
-      <ul class="no"><li>A real LLM (backends tested against a scripted fake)</li><li>Postgres / pgvector / row-level security</li><li>Real vendor PDFs; real IdP and Redis</li><li>Docker, Kubernetes, CI, load testing</li></ul></div>
+    <div class="card"><h3>Tested in CI</h3>
+      <ul class="ok"><li>Workflow engine, gates, role and segregation-of-duties checks, policy sign-off gates</li><li>Scoring and tiering, sanctions matcher, claim ledger, injection detection, audit chain</li><li>PostgreSQL with pgvector and row-level security, two-tenant isolation</li><li>Job queue recovery with worker processes killed mid-case; shared Redis rate limit</li><li>PDF extraction and OCR on generated documents</li><li>Docker image build and scan, Docker Compose end-to-end smoke test</li></ul></div>
+    <div class="card"><h3>Not verified</h3>
+      <ul class="no"><li>A real LLM (only a scripted fake)</li><li>Real vendor documents</li><li>Official sanctions files (list parsers use made-up samples)</li><li>A real identity provider or malware scanner</li><li>Kubernetes deployment and load testing</li><li>The web UI in a browser since its latest changes</li></ul></div>
   </div>
-  <p class="sub" style="margin-top:16px">Not a compliance product. The sanctions list is synthetic and scoring thresholds are illustrative defaults a bank's risk owner would set.</p>
+  <p class="sub" style="margin-top:16px">Not a compliance product. Scoring thresholds are illustrative defaults and no policy has been signed off. The demo uses a synthetic sanctions list, which production configuration refuses. Open work: <a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/issues">GitHub issues</a>; detail in the <a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/vro-agents/docs/BUILD_LOG.md">build log</a>.</p>
 </section>
 
 <section id="layers">
