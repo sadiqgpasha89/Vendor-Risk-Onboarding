@@ -72,13 +72,17 @@ def assess(svc: Services, case: dict, mode: str = "final", portfolio: bool = Tru
     unverified = len([c for c in svc.ledger.get_claims(case["tenant_id"], case["vendor_id"]) if c["status"] == "UNTRUSTED"])
     narrative = _narrative(svc, case, tier, inh.inherent_score, res, findings, unverified, missing)
     aid = new_id("as_")
+    assumptions = list(inh.assumptions) + [f"no policy pack for jurisdiction {j}: only the base policy was applied"
+                                           for j in case["jurisdictions"] or [] if j not in svc.policy.regions]
     with svc.store.tx():                 # findings, assessment and audit appear together: the model call above is already finished
         svc.store.execute("UPDATE findings SET status='SUPERSEDED' WHERE case_id=? AND status='OPEN'", (case["case_id"],))
         for row in rows:
             svc.store.insert("findings", row)
         svc.store.insert("assessments", {"assessment_id": aid, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "scoring_version": svc.scoring.version,
                                          "inherent": inh.model_dump(), "control_effectiveness": ce, "residual": {**res, "mode": mode}, "tier": tier,
-                                         "overrides": None, "narrative": narrative, "created_at": iso(now())})
+                                         "overrides": None, "narrative": narrative, "created_at": iso(now()), "policy_version": svc.policy.version,
+                                         "assumptions": assumptions})
+        svc.governance.record_version(svc.policy.snapshot, "system:assessment")          # the exact policy of every decision stays readable
         svc.store.audit(case["tenant_id"], "A5-A9", "agent", f"ASSESSMENT_{mode.upper()}", "case", case["case_id"],
                         {"assessment_id": aid, "band": res["band"], "findings": len(findings), "specialists": ran})
         if on_commit:

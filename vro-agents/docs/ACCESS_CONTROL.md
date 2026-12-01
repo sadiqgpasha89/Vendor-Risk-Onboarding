@@ -22,12 +22,13 @@ Source of truth: `policy/packs/default/gates.yaml` (this table is checked by a t
 | `senior_analyst` | `read`, `upload`, `gate:G0`, `gate:G2`, `gate:G3`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download`, `evidence_waive`, `document_review` |
 | `aml` | `read`, `gate:G1`, `answer_addressed` |
 | `infosec` | `read`, `gate:G3`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review` |
-| `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review` |
+| `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review`, `policy_signoff_legal` |
 | `manager` | `read`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `answer_addressed` |
-| `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive` |
-| `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive` |
+| `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive`, `policy_signoff_risk_owner` |
+| `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive`, `policy_signoff_risk_owner` |
 | `head_tprm` | `read`, `gate:GX`, `answer_addressed` |
 | `admin` | `read`, `admin`, `kill_switch`, `policy_activate`, `document_delete` |
+| `compliance` | `read`, `policy_signoff_compliance` |
 | `auditor` | `read`, `audit_export`, `document_download` |
 
 | Gate | Decided by | Gate | Decided by |
@@ -38,7 +39,7 @@ Source of truth: `policy/packs/default/gates.yaml` (this table is checked by a t
 | G3 findings | analyst, senior_analyst, infosec, legal | GX emergency | head_tprm |
 
 Common job titles map as follows (configure with `OIDC_ROLE_MAP`): analyst = `analyst` / `senior_analyst`; vendor manager (business owner) =
-`sponsor`; compliance officer = `aml` (screening) or `legal`; risk manager = `manager` / `senior_risk` / `committee` / `head_tprm`;
+`sponsor`; compliance officer = `compliance` (policy sign-off), `aml` (screening); risk manager = `manager` / `senior_risk` / `committee` / `head_tprm`;
 auditor = `auditor`; administrator = `admin`.
 
 ## Segregation of duties
@@ -47,7 +48,8 @@ auditor = `auditor`; administrator = `admin`.
 * The G3 preparer cannot give the G4 approval.
 * Accepting a HIGH or CRITICAL risk needs `accept_high_risk`, a rationale and a future expiry.
 * Evidence waivers need `evidence_waive`; the requester cannot waive evidence for their own case.
-* Policy activation needs a second administrator and a passing evaluation run.
+* Policy activation needs a second administrator and a passing evaluation run; in enforced mode also three independent sign-offs
+  (POLICY_GOVERNANCE.md).
 * A held case resumes only at the stage it was held from.
 
 ## Tenancy
@@ -64,4 +66,4 @@ integration: whoever holds its secret can upload for any tenant, so give it only
 * Set `VRO_PLATFORM_TENANT` in production.
 * Custom policy packs must add the new permissions (`read_own`, `case_advance`, `case_hold`, `material_change`, `contracting`,
   `finding_disposition`, `finding_dispute`, `answer_addressed`, `accept_high_risk`, `document_download`,
-  `evidence_waive`, `document_delete`, `document_review`) or those actions will be refused.
+  `evidence_waive`, `document_delete`, `document_review`, `policy_signoff_*`) or those actions will be refused.

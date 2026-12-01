@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS sanctions_versions(version_id TEXT PRIMARY KEY, sourc
 CREATE UNIQUE INDEX IF NOT EXISTS ux_sanctions_active ON sanctions_versions(source_id) WHERE status = 'ACTIVE';
 CREATE INDEX IF NOT EXISTS ix_sanctions_source ON sanctions_versions(source_id, seq);
 CREATE TABLE IF NOT EXISTS assessments(assessment_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, scoring_version TEXT,
-  inherent TEXT, control_effectiveness TEXT, residual TEXT, tier INTEGER, overrides TEXT, narrative TEXT, created_at TEXT);
+  inherent TEXT, control_effectiveness TEXT, residual TEXT, tier INTEGER, overrides TEXT, narrative TEXT, created_at TEXT, policy_version TEXT,
+  assumptions TEXT);
 CREATE TABLE IF NOT EXISTS findings(finding_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, domain TEXT, severity TEXT,
   title TEXT, description TEXT, claim_ids TEXT, regulation_refs TEXT, remediation TEXT, status TEXT, owner TEXT, due_date TEXT,
   rule_id TEXT, disputed INTEGER DEFAULT 0, disputed_by TEXT, disputed_reason TEXT, disposition TEXT, disposition_by TEXT,
@@ -73,7 +74,7 @@ CREATE TABLE IF NOT EXISTS findings(finding_id TEXT PRIMARY KEY, tenant_id TEXT,
 CREATE TABLE IF NOT EXISTS questions(question_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, to_role TEXT, text TEXT,
   why TEXT, blocking INTEGER, options TEXT, status TEXT, answer TEXT, answered_by TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS approvals(approval_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, gate TEXT, approver_id TEXT,
-  decision TEXT, conditions TEXT, rationale TEXT, decided_at TEXT);
+  decision TEXT, conditions TEXT, rationale TEXT, decided_at TEXT, policy_version TEXT);
 CREATE TABLE IF NOT EXISTS gate_tasks(task_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, gate TEXT, status TEXT,
   role_required TEXT, created_at TEXT, due_at TEXT, payload TEXT);
 CREATE TABLE IF NOT EXISTS agent_runs(run_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, agent TEXT, model TEXT,
@@ -93,7 +94,18 @@ CREATE TABLE IF NOT EXISTS drafts(draft_id TEXT PRIMARY KEY, tenant_id TEXT, cas
 CREATE TABLE IF NOT EXISTS feedback(feedback_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, kind TEXT, ref TEXT,
   note TEXT, user TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS policy_activations(activation_id TEXT PRIMARY KEY, tenant_id TEXT, pack TEXT, status TEXT,
-  requested_by TEXT, approved_by TEXT, eval_passed INTEGER, created_at TEXT, decided_at TEXT);
+  requested_by TEXT, approved_by TEXT, eval_passed INTEGER, created_at TEXT, decided_at TEXT, version TEXT, effective_from TEXT, kind TEXT);
+CREATE TABLE IF NOT EXISTS policy_versions(version TEXT PRIMARY KEY, pack TEXT, snapshot TEXT, created_by TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS policy_signoffs(signoff_id TEXT PRIMARY KEY, version TEXT NOT NULL, capacity TEXT NOT NULL, user_id TEXT NOT NULL,
+  user_tenant TEXT, rationale TEXT, benchmark_sha TEXT, signed_at TEXT, UNIQUE(version, capacity), UNIQUE(version, user_id));
+CREATE TABLE IF NOT EXISTS policy_activation_log(seq INTEGER PRIMARY KEY, version TEXT NOT NULL, effective_from TEXT NOT NULL, activated_by TEXT,
+  activated_at TEXT, activation_id TEXT, kind TEXT);
+CREATE TRIGGER IF NOT EXISTS policy_versions_no_update BEFORE UPDATE ON policy_versions BEGIN SELECT RAISE(ABORT,'policy_versions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS policy_versions_no_delete BEFORE DELETE ON policy_versions BEGIN SELECT RAISE(ABORT,'policy_versions is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS policy_signoffs_no_update BEFORE UPDATE ON policy_signoffs BEGIN SELECT RAISE(ABORT,'policy_signoffs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS policy_signoffs_no_delete BEFORE DELETE ON policy_signoffs BEGIN SELECT RAISE(ABORT,'policy_signoffs is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS policy_log_no_update BEFORE UPDATE ON policy_activation_log BEGIN SELECT RAISE(ABORT,'policy_activation_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS policy_log_no_delete BEFORE DELETE ON policy_activation_log BEGIN SELECT RAISE(ABORT,'policy_activation_log is append-only'); END;
 CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, kind TEXT, status TEXT, requested_by TEXT,
   result TEXT, error TEXT, created_at TEXT, started_at TEXT, finished_at TEXT, dedup_key TEXT, payload TEXT, attempts INTEGER NOT NULL DEFAULT 0,
   max_attempts INTEGER NOT NULL DEFAULT 5, rerun INTEGER NOT NULL DEFAULT 0, run_after TEXT, lease_owner TEXT, lease_expires TEXT, heartbeat_at TEXT);
@@ -102,7 +114,7 @@ CREATE INDEX IF NOT EXISTS ix_jobs_case ON jobs(case_id, status);
 
 JSON_COLS = {"trade_names", "intake", "jurisdictions", "context", "injection_flags", "object", "features",
              "inherent", "control_effectiveness", "residual", "overrides", "claim_ids", "regulation_refs",
-             "options", "payload", "output", "result", "parse_meta", "args_redacted", "conditions", "meta", "response", "role_required", "stale_changes", "entities", "parser_result"}
+             "options", "payload", "output", "result", "parse_meta", "args_redacted", "conditions", "meta", "response", "role_required", "stale_changes", "entities", "parser_result", "snapshot", "assumptions"}
 
 
 def _enc(k: str, v: Any):
@@ -167,7 +179,8 @@ class Store:
 
     def _add_missing_columns(self) -> None:
         """Forward-only column additions for databases created by an older build (CREATE TABLE IF NOT EXISTS never alters a table)."""
-        added = {"documents": ("ocr_quality TEXT", "parse_meta TEXT", "storage_key TEXT", "status_reason TEXT", "processed_at TEXT", "requested_type TEXT"), "screening_results": ("superseded_at TEXT", "stale_reason TEXT"),
+        added = {"assessments": ("policy_version TEXT", "assumptions TEXT"), "approvals": ("policy_version TEXT",),
+                 "policy_activations": ("version TEXT", "effective_from TEXT", "kind TEXT"), "documents": ("ocr_quality TEXT", "parse_meta TEXT", "storage_key TEXT", "status_reason TEXT", "processed_at TEXT", "requested_type TEXT"), "screening_results": ("superseded_at TEXT", "stale_reason TEXT"),
                  "jobs": ("dedup_key TEXT", "payload TEXT", "attempts INTEGER NOT NULL DEFAULT 0", "max_attempts INTEGER NOT NULL DEFAULT 5",
                           "rerun INTEGER NOT NULL DEFAULT 0", "run_after TEXT", "lease_owner TEXT", "lease_expires TEXT", "heartbeat_at TEXT")}
         for table, cols in added.items():

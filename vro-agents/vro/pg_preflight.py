@@ -9,7 +9,7 @@ TENANT_TABLES = ("tenant", "vendor", "ownership_edge", "cases", "documents", "do
 # tables without tenant_id, isolated through their parent
 CHILD_TABLES = {"claim_evidence": "claims", "claim_versions": "claims", "tool_calls": "agent_runs"}
 # deployment-wide tables that hold no tenant data
-GLOBAL_TABLES = ("flags", "nonces", "schema_migrations", "sanctions_versions")
+GLOBAL_TABLES = ("flags", "nonces", "schema_migrations", "sanctions_versions", "policy_versions", "policy_signoffs", "policy_activation_log")
 POLICIES = {**{t: {"tenant_isolation": "*"} for t in (*TENANT_TABLES, *CHILD_TABLES)}, "audit_events": {"audit_insert": "a", "audit_read": "r"}}
 SETTING = "app.tenant_id"
 

@@ -29,6 +29,7 @@ from . import packet as packet_mod
 from .agents.services import Services
 from .config import ROOT, Settings, is_production
 from .llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
+from .governance import SIGNOFF_CAPACITIES, GovernanceError, load_snapshot, provenance_problems, version_of
 from .handlers import build_handlers
 from .jobs import QueueFull, Worker
 from .models import GateDecision
@@ -38,7 +39,7 @@ from .security import AuthError, OidcVerifier, RateLimiter, make_limiter, produc
 from .policy import PolicyError
 from .relist import apply_list_change
 from .sanctions import ListRejected, ScreeningBlocked
-from .util import iso, new_id, now
+from .util import iso, new_id, now, parse_date
 from .workflow import Actor, NotFound, Workflow
 
 METRICS: Counter = Counter()
@@ -67,6 +68,7 @@ class ListUpdate(BaseModel):
 
 VIEW = ("read", "read_own")                    # read_own is further limited to the caller's own cases
 ANY_GATE = ("<any gate role>",)
+SIGNERS = ("policy_signoff_compliance", "policy_signoff_legal", "policy_signoff_risk_owner")
 # (method, path, handler, permissions: the caller's role needs any one). Every authenticated route MUST be listed here.
 AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("POST", "/v1/cases", "cases_create", ("create_case",)),
@@ -95,7 +97,9 @@ AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("POST", "/v1/admin/sanctions/{vid}/{action}", "admin_sanctions_decide", ("admin",)),
     ("GET", "/v1/admin/status", "admin_status", ("admin",)),
     ("POST", "/v1/admin/kill-switch", "admin_kill", ("kill_switch",)),
+    ("GET", "/v1/admin/policy", "policy_status", ("policy_activate",) + SIGNERS),
     ("POST", "/v1/admin/policy/requests", "policy_request", ("policy_activate",)),
+    ("POST", "/v1/admin/policy/requests/{aid}/signoffs", "policy_signoff", SIGNERS),
     ("POST", "/v1/admin/policy/requests/{aid}/eval", "policy_eval", ("policy_activate",)),
     ("POST", "/v1/admin/policy/requests/{aid}/approve", "policy_approve", ("policy_activate",)),
     ("POST", "/v1/admin/sweep", "sweep", ("admin",)),
@@ -599,49 +603,123 @@ def build_app(svc: Services | None = None) -> Starlette:
         st.audit(actor.tenant_id, actor.user_id, "human", "KILL_SWITCH", "flag", name, {"on": bool(d.get("on"))})
         return JSONResponse({"flag": name, "on": bool(d.get("on"))})
 
-    def policy_request(request):
-        actor = actor_of(request, svc)
-        need(actor, svc, "policy_activate")
-        need_platform(actor, svc)
-        d = body_json(request)
-        pack = d.get("pack", "")
-        if not (Path(svc.settings.policy_dir) / "packs" / pack / "scoring.yaml").exists():
-            raise ApiError(404, "E_PACK", "unknown policy pack")
-        aid = new_id("pa_")
-        st.insert("policy_activations", {"activation_id": aid, "tenant_id": actor.tenant_id, "pack": pack, "status": "REQUESTED", "requested_by": actor.user_id,
-                                         "eval_passed": 0, "created_at": iso(now())})
-        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_ACTIVATION_REQUESTED", "policy", aid, {"pack": pack})
-        return JSONResponse({"activation_id": aid, "status": "REQUESTED"}, status_code=201)
-
-    def policy_eval(request):
-        actor = actor_of(request, svc)
-        need(actor, svc, "policy_activate")
-        need_platform(actor, svc)
+    def _activation(request, actor):
         a = st.get("policy_activations", "activation_id", request.path_params["aid"])
         if not a or a["tenant_id"] != actor.tenant_id:
             raise NotFound(request.path_params["aid"])
-        from evals.runner import run_all   # imported lazily: evals are a dev/CI component
-        rep = run_all(pack=a["pack"], quick=True)
-        st.update("policy_activations", "activation_id", a["activation_id"], {"eval_passed": int(rep["passed"])})
-        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_EVAL_RUN", "policy", a["activation_id"], {"passed": rep["passed"]})
-        return JSONResponse({"passed": rep["passed"], "failures": rep.get("failures", [])})
+        return a
 
-    def policy_approve(request):
+    def policy_status(request):
         actor = actor_of(request, svc)
-        need(actor, svc, "policy_activate")
         need_platform(actor, svc)
+        gov = svc.governance
+        pending = st.query("SELECT * FROM policy_activations WHERE tenant_id=? ORDER BY created_at DESC LIMIT 20", (actor.tenant_id,))
+        for r in pending:
+            r["signoffs"] = gov.signoffs(r["version"]) if r["version"] else []
+            snap = r["version"] and gov.snapshot(r["version"])
+            r["provenance_problems"] = len(provenance_problems(snap, now().date())) if snap else None
+        return JSONResponse({"governance": svc.settings.policy_governance, "loaded_version": svc.policy.version, "problems": svc.policy_problems()[:200],
+                             "activations": gov.history(), "requests": pending})
+
+    def policy_request(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        d = body_json(request)
+        gov = svc.governance
+        effective = d.get("effective_from")
+        if effective and not parse_date(str(effective)):
+            raise ApiError(422, "E_DATE", "effective_from must be an ISO date or timestamp")
+        if d.get("version"):                                   # rollback: return to a version that was in force before
+            version, kind = str(d["version"]), "rollback"
+            snap = gov.snapshot(version)
+            if not snap or not gov.was_activated(version):
+                raise ApiError(404, "E_VERSION", "only a previously activated version can be rolled back to")
+            pack = snap["pack"]
+        else:
+            pack, kind = str(d.get("pack", "")), "activate"
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pack):
+                raise ApiError(404, "E_PACK", "unknown policy pack")
+            try:
+                snap = load_snapshot(svc.settings.policy_dir, pack)
+            except GovernanceError as e:
+                raise ApiError(404, e.code, e.message)
+            version = gov.record_version(snap, actor.user_id)
+        aid = new_id("pa_")
+        st.insert("policy_activations", {"activation_id": aid, "tenant_id": actor.tenant_id, "pack": pack, "status": "REQUESTED", "requested_by": actor.user_id,
+                                         "eval_passed": int(kind == "rollback"), "created_at": iso(now()), "version": version, "kind": kind,
+                                         "effective_from": str(effective) if effective else None})
+        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_ACTIVATION_REQUESTED", "policy", aid, {"pack": pack, "version": version, "kind": kind})
+        return JSONResponse({"activation_id": aid, "status": "REQUESTED", "version": version,
+                             "provenance_problems": provenance_problems(snap, now().date())[:50]}, status_code=201)
+
+    def policy_eval(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        a = _activation(request, actor)
+        snap = svc.governance.snapshot(a["version"])
+        if svc.settings.policy_governance == "enforced":
+            if not svc.settings.policy_benchmark:
+                raise ApiError(409, "E_BENCHMARK", "VRO_POLICY_BENCHMARK must name an independently reviewed benchmark")
+            from evals.benchmark import run as run_benchmark
+            rep = run_benchmark(svc.settings.policy_benchmark, snapshot=snap)
+            passed, failures, evidence = rep["supports_signoff"], rep["failures"] or ([] if rep["supports_signoff"] else ["benchmark is not independently reviewed"]), rep["sha256"]
+        else:
+            from evals.runner import run_all   # imported lazily: evals are a dev/CI component
+            rep = run_all(pack=a["pack"], quick=True)
+            passed, failures, evidence = rep["passed"], rep.get("failures", []), None
+        st.update("policy_activations", "activation_id", a["activation_id"], {"eval_passed": int(passed)})
+        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_EVAL_RUN", "policy", a["activation_id"], {"passed": passed, "benchmark_sha256": evidence})
+        return JSONResponse({"passed": passed, "failures": failures, "benchmark_sha256": evidence})
+
+    def policy_signoff(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        d = body_json(request)
+        capacity = str(d.get("capacity", ""))
+        if capacity not in SIGNOFF_CAPACITIES:
+            raise ApiError(422, "E_CAPACITY", f"capacity must be one of {', '.join(SIGNOFF_CAPACITIES)}")
+        need(actor, svc, f"policy_signoff_{capacity}")
         a = st.get("policy_activations", "activation_id", request.path_params["aid"])
         if not a or a["tenant_id"] != actor.tenant_id:
             raise NotFound(request.path_params["aid"])
         if a["requested_by"] == actor.user_id:
+            raise PolicyError("E_4EYES", "the requester cannot sign off their own request")
+        try:
+            sid = svc.governance.sign(a["version"], capacity, actor.user_id, actor.tenant_id, str(d.get("rationale", "")), d.get("benchmark_sha256"))
+        except GovernanceError as e:
+            raise ApiError(409, e.code, e.message)
+        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_SIGNOFF", "policy", a["activation_id"], {"capacity": capacity, "version": a["version"]})
+        return JSONResponse({"signoff_id": sid, "outstanding": svc.governance.signoff_problems(a["version"])}, status_code=201)
+
+    def policy_approve(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        a = _activation(request, actor)
+        if a["status"] != "REQUESTED":
+            raise PolicyError("E_STATE", "this request has already been decided")
+        if a["requested_by"] == actor.user_id:
             raise PolicyError("E_4EYES", "policy activation needs a second administrator")
         if not a["eval_passed"]:
             raise PolicyError("E_EVAL_GATE", "policy pack has not passed the evaluation gate (R9)")
-        svc.reload_policy(a["pack"])
-        st.set_flag("policy_pack", a["pack"], actor.user_id)      # workers and other replicas follow
-        st.update("policy_activations", "activation_id", a["activation_id"], {"status": "ACTIVE", "approved_by": actor.user_id, "decided_at": iso(now())})
-        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_ACTIVATED", "policy", a["activation_id"], {"pack": a["pack"], "version": svc.policy.version})
-        return JSONResponse({"status": "ACTIVE", "policy_version": svc.policy.version})
+        snap = svc.governance.snapshot(a["version"])
+        if a["kind"] != "rollback" and version_of(load_snapshot(svc.settings.policy_dir, a["pack"])) != a["version"]:
+            raise PolicyError("E_POLICY_DRIFT", "the pack files changed after the request was made; request activation again")
+        if svc.settings.policy_governance == "enforced":
+            problems = provenance_problems(snap, now().date())
+            if problems:
+                raise PolicyError("E_PROVENANCE", f"{len(problems)} policy items lack reviewed, in-date provenance, e.g. " + "; ".join(problems[:3]))
+            missing = svc.governance.signoff_problems(a["version"], excluded_users=(a["requested_by"], actor.user_id))
+            if missing:
+                raise PolicyError("E_SIGNOFF", "; ".join(missing))
+        requested = parse_date(a["effective_from"]) if a["effective_from"] else None
+        effective = a["effective_from"] if requested and requested > now().date() else iso(now())
+        svc.governance.activate(a["version"], effective, actor.user_id, a["activation_id"], a["kind"] or "activate")
+        status = "SCHEDULED" if effective > iso(now()) else "ACTIVE"
+        st.update("policy_activations", "activation_id", a["activation_id"], {"status": status, "approved_by": actor.user_id, "decided_at": iso(now())})
+        st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_ACTIVATED", "policy", a["activation_id"],
+                 {"pack": a["pack"], "version": a["version"], "effective_from": effective, "kind": a["kind"]})
+        svc.refresh_policy()
+        return JSONResponse({"status": status, "policy_version": svc.policy.version, "effective_from": effective})
 
     def admin_jobs(request):
         actor = actor_of(request, svc)
@@ -817,7 +895,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         "finding_dispute": finding_dispute, "question_answer": question_answer, "simple_action": simple_action, "packet_get": packet_get,
         "audit_case": audit_case, "audit_export": audit_export, "vendor_timeline": vendor_timeline, "kpis": kpis, "admin_sanctions": admin_sanctions,
         "admin_sanctions_decide": admin_sanctions_decide, "admin_status": admin_status, "admin_kill": admin_kill, "policy_request": policy_request,
-        "policy_eval": policy_eval, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
+        "policy_eval": policy_eval, "policy_status": policy_status, "policy_signoff": policy_signoff, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
         "doc_original": doc_original, "doc_review": doc_review, "doc_page_image": doc_page_image, "doc_delete": doc_delete, "evidence_waive": evidence_waive,
         "dev_scenarios": dev_scenarios, "dev_load": dev_load, "admin_jobs": admin_jobs, "admin_job_retry": admin_job_retry,
     }

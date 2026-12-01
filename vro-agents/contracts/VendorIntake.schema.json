@@ -17,6 +17,7 @@
     "data_types": {
      "items": {
       "enum": [
+       "unknown",
        "none",
        "public",
        "internal",
@@ -174,6 +175,19 @@
    "title": "Emergency",
    "type": "boolean"
   },
+  "industry": {
+   "anyOf": [
+    {
+     "maxLength": 100,
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Industry"
+  },
   "jurisdictions": {
    "items": {
     "enum": [
@@ -237,6 +251,11 @@
    },
    "title": "Subcontractors",
    "type": "array"
+  },
+  "subcontractors_confirmed_none": {
+   "default": false,
+   "title": "Subcontractors Confirmed None",
+   "type": "boolean"
   },
   "substitutability": {
    "default": "moderate",

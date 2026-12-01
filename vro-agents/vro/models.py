@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .util import now, word_count
 
-DataType = Literal["none", "public", "internal", "confidential", "customer_pii", "payment_card",
+DataType = Literal["unknown", "none", "public", "internal", "confidential", "customer_pii", "payment_card",
                    "authentication_secrets", "regulated_other"]
 Volume = Literal["none", "low", "medium", "high", "very_high"]
 AccessType = Literal["none", "read_only", "read_write", "privileged", "network_connectivity"]
@@ -52,6 +52,8 @@ class VendorIntake(Strict):
     criticality_hint: Criticality
     substitutability: Substitutability = "moderate"
     subcontractors: list[str] = []
+    subcontractors_confirmed_none: bool = False       # distinguishes "there are none" from "not declared"
+    industry: str | None = Field(default=None, max_length=100)
     jurisdictions: list[Jurisdiction] = Field(min_length=1)
     emergency: bool = False
     # Extensions to the plan's schema (documented in docs/BUILD_LOG.md): inputs the scoring factors and
@@ -159,6 +161,7 @@ class TierProposal(Strict):
     floors_applied: list[str]
     rationale: str
     scoring_version: str
+    assumptions: list[str] = []          # every input treated as unknown, and how
 
 
 class ScreeningRecommendation(Strict):

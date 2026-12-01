@@ -1,6 +1,14 @@
 {
  "additionalProperties": false,
  "properties": {
+  "assumptions": {
+   "default": [],
+   "items": {
+    "type": "string"
+   },
+   "title": "Assumptions",
+   "type": "array"
+  },
   "factors": {
    "additionalProperties": {
     "additionalProperties": true,

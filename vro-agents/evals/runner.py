@@ -39,7 +39,8 @@ VERIFIER_TRIAL_LIMIT = None  # cap verifier trials when each one costs a model c
 
 def fresh(pack: str = "default") -> tuple[Services, Workflow]:
     set_now(FROZEN)
-    svc = SERVICE_FACTORY(pack) if SERVICE_FACTORY else Services(Settings(db_path=":memory:", policy_pack=pack, llm_provider="rules"))
+    svc = SERVICE_FACTORY(pack) if SERVICE_FACTORY else Services(Settings(db_path=":memory:", policy_pack=pack, llm_provider="rules", app_env="test", policy_governance="demo",
+                                                                      job_embedded_workers=0))
     return svc, Workflow(svc)
 
 

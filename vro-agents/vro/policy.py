@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from .util import canonical_json, sha256_text
+from .governance import load_snapshot, version_of
 
 TRANSITIONS: dict[str, set[str]] = {
     "NEW": {"INTAKE_REVIEW"},
@@ -19,11 +19,11 @@ TRANSITIONS: dict[str, set[str]] = {
     "DUE_DILIGENCE": {"ASSESSMENT", "ON_HOLD"},
     "ASSESSMENT": {"VERIFICATION"},
     "VERIFICATION": {"HUMAN_REVIEW", "ASSESSMENT"},
-    "HUMAN_REVIEW": {"CONTRACTING", "REJECTED", "ASSESSMENT"},   # ->ASSESSMENT = reviewer-requested rework (extension)
-    "CONTRACTING": {"FINAL_APPROVAL"},
-    "FINAL_APPROVAL": {"ONBOARDED", "REJECTED"},
+    "HUMAN_REVIEW": {"CONTRACTING", "REJECTED", "ASSESSMENT", "TIERING"},   # ->ASSESSMENT = reviewer-requested rework (extension)
+    "CONTRACTING": {"FINAL_APPROVAL", "TIERING"},
+    "FINAL_APPROVAL": {"ONBOARDED", "REJECTED", "TIERING"},
     "ONBOARDED": {"MONITORING"},
-    "MONITORING": {"ASSESSMENT", "OFFBOARDING"},
+    "MONITORING": {"ASSESSMENT", "OFFBOARDING", "TIERING"},
     "ON_HOLD": {"INTAKE_REVIEW", "DUE_DILIGENCE"},               # ->DUE_DILIGENCE = vendor docs arrived (extension)
     "OFFBOARDING": {"CLOSED"},
     "REJECTED": set(),
@@ -50,14 +50,16 @@ class PolicyEngine:
     def reload(self, pack: str | None = None) -> None:
         if pack:
             self.pack_name = pack
-        base = self.dir / "packs" / self.pack_name
-        self.scoring = yaml.safe_load((base / "scoring.yaml").read_text())
-        self.gates = yaml.safe_load((base / "gates.yaml").read_text())
-        self.regions = {}
-        for f in sorted((self.dir / "packs" / "regions").glob("*.yaml")):
-            d = yaml.safe_load(f.read_text())
-            self.regions[d["region"]] = d
-        self.version = self.pack_name + "@" + sha256_text(canonical_json([self.scoring, self.gates, self.regions]))[:12]
+        self.load(load_snapshot(self.dir, self.pack_name))
+
+    def load(self, snapshot: dict) -> None:
+        """Apply a complete policy snapshot (from disk, or an activated version). Role permissions always come from the installed files."""
+        roles = yaml.safe_load((self.dir / "packs" / snapshot["pack"] / "gates.yaml").read_text())["roles"]
+        self.pack_name, self.snapshot = snapshot["pack"], snapshot
+        self.scoring = snapshot["scoring"]
+        self.gates = {**snapshot["gates"], "roles": roles}
+        self.regions = snapshot["regions"]
+        self.version = version_of(snapshot)
 
     # ---- roles / gates -----------------------------------------------------
     def role_can(self, role: str, permission: str) -> bool:

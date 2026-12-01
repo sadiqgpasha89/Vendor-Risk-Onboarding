@@ -552,7 +552,44 @@ class Workflow:
                                f"Review the screening history. Stale decisions: {', '.join(stale)}", False)
         return n > 0
 
+    # ------------------------------------------------------------------ policy integrity
+    def _policy_ready(self, case: dict) -> bool:
+        """Automated stages that decide something wait, visibly, while the policy is not approved."""
+        self.svc.refresh_policy()
+        problems = self.svc.policy_problems()
+        current = self.case(case["case_id"])
+        context = current.get("context") or {}
+        if problems:
+            if not context.get("policy_blocked"):
+                self._ctx(current, policy_blocked=problems[:20])
+                self.store.audit(case["tenant_id"], "system:workflow", "system", "POLICY_BLOCKED", "case", case["case_id"], {"problems": problems[:20]})
+            return False
+        if context.get("policy_blocked"):
+            context.pop("policy_blocked")
+            self.store.update("cases", "case_id", case["case_id"], {"context": context})
+        return True
+
+    def ensure_policy(self) -> None:
+        self.svc.refresh_policy()
+        if problems := self.svc.policy_problems():
+            raise PolicyError("E_POLICY_UNAPPROVED", "the policy may not be used for decisions: " + "; ".join(problems[:5]))
+
+    def ensure_assessed_under_current_policy(self, case: dict, actor: Actor) -> None:
+        """A decision may rest only on an assessment made under the policy in force. Otherwise the case is tiered and assessed again."""
+        a = self.store.one("SELECT policy_version FROM assessments WHERE case_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (case["case_id"],))
+        if not a or not a["policy_version"] or a["policy_version"] == self.svc.policy.version:
+            return
+        for gate in ("G2", "G3", "G4"):
+            self._close_task(case["case_id"], gate, "system")
+        with self.store.tx():
+            self.store.update("cases", "case_id", case["case_id"], {"final_tier": None, "preparer_id": None})
+            self._to(self.case(case["case_id"]), "TIERING", "system:workflow", f"policy changed from {a['policy_version']} to {self.svc.policy.version}")
+        self._continue(case["case_id"], actor.user_id)
+        raise PolicyError("E_POLICY_CHANGED", "the policy changed after this case was assessed; it is being tiered and assessed again")
+
     def _st_tiering(self, case):
+        if not self._policy_ready(case):
+            return False
         tp = tiering.run(self.svc, case)
         case = self.case(case["case_id"])
         if case["final_tier"] is None:
@@ -584,7 +621,7 @@ class Workflow:
         return True
 
     def _st_assessment(self, case):
-        if self.unsettled_documents(case):
+        if self.unsettled_documents(case) or not self._policy_ready(case):
             return False
         reader.run(self.svc, case)
         steward.sweep(self.svc, case["tenant_id"], case["vendor_id"])
@@ -594,7 +631,7 @@ class Workflow:
         return True
 
     def _st_verification(self, case):
-        if self.unsettled_documents(case):
+        if self.unsettled_documents(case) or not self._policy_ready(case):
             return False
         v = verifier.run(self.svc, case)
         pending = (self.case(case["case_id"]).get("context") or {}).get("pending_assessment")
@@ -633,14 +670,18 @@ class Workflow:
         self.policy.check_gate_actor(gate, tier, actor.role)
         self.store.insert("approvals", {"approval_id": new_id("ap_"), "tenant_id": case["tenant_id"], "case_id": case["case_id"], "gate": gate,
                                         "approver_id": actor.user_id, "decision": d.decision, "conditions": d.conditions, "rationale": d.rationale,
-                                        "decided_at": iso(now())})
+                                        "decided_at": iso(now()), "policy_version": self.svc.policy.version})
+        self.svc.governance.record_version(self.policy.snapshot, "system:decision")
         self.store.audit(case["tenant_id"], actor.user_id, "human", f"GATE_{gate}_{d.decision}", "case", case["case_id"],
-                         {"role": actor.role, "rationale": d.rationale, "conditions": d.conditions})
+                         {"role": actor.role, "rationale": d.rationale, "conditions": d.conditions, "policy_version": self.svc.policy.version,
+                          "scoring_version": self.svc.scoring.version})
 
     @case_locked
     def decide_gate(self, actor: Actor, case_id: str, gate: str, d: GateDecision) -> dict:
         case = self._scoped(case_id, actor)
         gate = gate.upper()
+        if gate == "G2" and d.decision in ("CONFIRM", "OVERRIDE"):
+            self.ensure_policy()
         if gate in ("G2", "G3"):
             self.policy.check_not_requester(actor.user_id, case["requester_id"])
         if gate == "G4":
@@ -653,6 +694,8 @@ class Workflow:
             self.ensure_current_screening(case)
             case = self.case(case_id)
             self.ensure_evidence(case, final=gate == "G4")
+            self.ensure_policy()
+            self.ensure_assessed_under_current_policy(case, actor)
         handler(case, actor, d)
         return self._continue(case_id, actor.user_id)
 
@@ -710,6 +753,8 @@ class Workflow:
         if case["state"] != "CONTRACTING":
             raise PolicyError("E_STATE", "case is not in CONTRACTING")
         self.ensure_current_screening(case)
+        self.ensure_policy()
+        self.ensure_assessed_under_current_policy(case, actor)
         self.store.audit(case["tenant_id"], actor.user_id, "human", "CONTRACTING_COMPLETE", "case", case_id, {"note": note})
         self._to(case, "FINAL_APPROVAL", actor.user_id, note)
         self._open_task(self.case(case_id), "G4", {})
@@ -782,6 +827,7 @@ class Workflow:
         if case["state"] not in EMERGENCY_FROM:
             raise PolicyError("E_EMERGENCY", f"emergency approval is not available in state {case['state']}")
         self.ensure_current_screening(case)
+        self.ensure_policy()
         case = self.case(case_id)
         # an emergency approval may precede missing evidence (it is time-boxed and recorded), never a file that is unread or unusable
         blockers = [b for b in self.evidence_blockers(case) if b["kind"] != "missing"]

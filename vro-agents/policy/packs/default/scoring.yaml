@@ -12,7 +12,7 @@ weights:
   financial_materiality: 0.05
   regulatory_class: 0.08
 scales:
-  data_sensitivity: {none: 0.0, public: 0.1, internal: 0.3, confidential: 0.6, regulated_other: 0.8, customer_pii: 1.0, payment_card: 1.0, authentication_secrets: 1.0}
+  data_sensitivity: {unknown: 1.0, none: 0.0, public: 0.1, internal: 0.3, confidential: 0.6, regulated_other: 0.8, customer_pii: 1.0, payment_card: 1.0, authentication_secrets: 1.0}
   data_volume: {none: 0.0, low: 0.2, medium: 0.5, high: 0.8, very_high: 1.0}
   access_type: {none: 0.0, read_only: 0.3, read_write: 0.6, privileged: 1.0, network_connectivity: 1.0}
   business_criticality: {low: 0.1, medium: 0.4, high: 0.7, critical: 1.0}
@@ -34,6 +34,15 @@ tiers:   # inherent score thresholds
   t1_min: 70
   t2_min: 50
   t3_min: 30
+unknowns:   # explicit treatment of what is not known. score/value = factor used; tier_floor = least-risk tier allowed (null = none)
+  country: {score: 0.6, tier_floor: 3}          # not in the country-risk table
+  jurisdiction: {tier_floor: null}              # no policy pack for a declared jurisdiction
+  industry: {tier_floor: null}                  # missing, or not in known_industries
+  data_type: {score: 1.0, tier_floor: 2}        # data classification "unknown"
+  subcontractors: {value: 0.0, tier_floor: null}  # none listed and not confirmed as none
+  ownership: {tier_floor: null}                 # no beneficial owner declared
+  spend: {value: 0.5, tier_floor: null}
+known_industries: [software, cloud_hosting, data_analytics, payments, professional_services, facilities, telecommunications, banking, insurance]
 floors:   # tier cannot be less risky than this number (1 is most risky)
   regulatory_critical: 2
   pii_and_privileged: 2

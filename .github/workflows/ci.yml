@@ -58,7 +58,7 @@ jobs:
       - name: Unit and integration tests (PostgreSQL and Redis required, no skips)
         run: make test PY="$PWD/../.venv/bin/python" TEST_ARGS=--require-services
       - name: Evaluation gates
-        run: make evals evals-live-dry PY="$PWD/../.venv/bin/python"
+        run: make evals benchmark evals-live-dry PY="$PWD/../.venv/bin/python"
       - name: Document extraction quality on the synthetic corpus (OCR required)
         run: make evals-documents PY="$PWD/../.venv/bin/python" DOC_ARGS=--require-ocr
       - name: Smoke test of the container entrypoint
@@ -72,6 +72,7 @@ jobs:
             vro-agents/evals/last_report.json
             vro-agents/evals/live_report.json
             vro-agents/evals/documents_report.json
+            vro-agents/evals/benchmark_report.json
           if-no-files-found: warn
 
   dependency-audit:

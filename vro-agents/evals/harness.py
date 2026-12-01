@@ -30,8 +30,8 @@ def load(key: str) -> tuple[dict, dict, dict[str, bytes]]:
 
 
 def drive(svc: Services, wf: Workflow, key: str, *, finish: bool = True, intake_patch: dict | None = None, extra_docs: dict | None = None,
-          docs_override: dict | None = None) -> dict:
-    intake, expected, docs = load(key)
+          docs_override: dict | None = None, loaded: tuple | None = None) -> dict:
+    intake, expected, docs = loaded or load(key)
     if docs_override is not None:
         docs = docs_override
     if intake_patch:

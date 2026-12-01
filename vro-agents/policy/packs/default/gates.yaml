@@ -6,12 +6,13 @@ roles:   # permission matrix: docs/ACCESS_CONTROL.md. "read" = every case of the
   senior_analyst: {can: [read, upload, gate:G0, gate:G2, gate:G3, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft, document_download, evidence_waive, document_review]}
   aml: {can: [read, gate:G1, answer_addressed]}
   infosec: {can: [read, gate:G3, material_change, finding_disposition, finding_dispute, answer_question, document_download, document_review]}
-  legal: {can: [read, gate:G3, contracting, material_change, finding_disposition, finding_dispute, answer_question, document_download, document_review]}
+  legal: {can: [read, gate:G3, contracting, material_change, finding_disposition, finding_dispute, answer_question, document_download, document_review, policy_signoff_legal]}
   manager: {can: [read, gate:G4_T3, gate:G4_T4, finding_disposition, answer_addressed]}
-  senior_risk: {can: [read, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed, evidence_waive]}
-  committee: {can: [read, gate:G4_T1, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed, evidence_waive]}
+  senior_risk: {can: [read, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed, evidence_waive, policy_signoff_risk_owner]}
+  committee: {can: [read, gate:G4_T1, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed, evidence_waive, policy_signoff_risk_owner]}
   head_tprm: {can: [read, gate:GX, answer_addressed]}
   admin: {can: [read, admin, kill_switch, policy_activate, document_delete]}
+  compliance: {can: [read, policy_signoff_compliance]}
   auditor: {can: [read, audit_export, document_download]}
 gate_roles:   # which roles may decide each gate
   G0: [analyst, senior_analyst]
