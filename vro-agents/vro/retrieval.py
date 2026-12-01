@@ -210,7 +210,7 @@ def _sentences(doc: DocInput) -> list[tuple[str, int, str]]:
     sec = "doc"
     for s in _sections(doc):
         sec = s["path"]
-        buf, pg = [], s["p0"]
+        pg = s["p0"]
         text = " ".join(t.strip() for _, t in s["lines"])
         for sent in SENT.split(text):
             if sent.strip():

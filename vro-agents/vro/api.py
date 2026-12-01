@@ -25,7 +25,6 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from . import packet as packet_mod
-from .agents import screening_agent
 from .agents.services import Services
 from .config import ROOT, Settings
 from .llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
@@ -35,7 +34,7 @@ from .obs import Histogram, init_tracing, log, setup_logging, span
 from .security import AuthError, OidcVerifier, RateLimiter, make_limiter, production_problems
 from .policy import PolicyError
 from .screening import SanctionsList
-from .util import canonical_json, iso, new_id, now, sha256_text
+from .util import iso, new_id, now
 from .workflow import Actor, NotFound, Workflow
 
 METRICS: Counter = Counter()
@@ -519,7 +518,7 @@ def build_app(svc: Services | None = None) -> Starlette:
 
     # ---- dev/demo helpers (only when dev auth is on): load a SYNTHETIC scenario as a new case
     def dev_scenarios(request):
-        actor = actor_of(request, svc)
+        actor_of(request, svc)
         if not svc.settings.dev_auth:
             raise ApiError(404, "E_NOT_FOUND", "not found")
         base = ROOT / "data" / "synth" / "vendors"

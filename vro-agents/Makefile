@@ -12,14 +12,14 @@ help:
 	@echo "make contracts  export/check JSON schemas"
 	@echo "make run        API + UI on http://localhost:8000"
 	@echo "make demo       run every synthetic scenario from the CLI"
-	@echo "make ci         what CI runs"
+	@echo "make ci         lint, contract check, tests and evaluations (what CI runs)"
 	@echo "make smoke      start the API as Docker does and drive a case through it"
 
 synth:
 	$(PY) -m tools.synth.generate
 
 test:
-	$(PY) -W ignore -m unittest discover -s tests -t .
+	$(PY) -W ignore -m tools.run_tests $(TEST_ARGS)
 
 evals:
 	$(PY) -W ignore -m evals.runner --json evals/last_report.json
@@ -40,10 +40,12 @@ demo: synth
 	VRO_DB_PATH=:memory: $(PY) -W ignore -m vro.cli demo
 
 lint:
-	-ruff check vro tests evals tools
+	$(PY) -m ruff check .
 
 smoke: synth
 	$(PY) -m tools.smoke --serve
 
-ci: synth contracts test evals evals-live-dry
+# The contract check runs first, on the committed files: regenerating them before checking would hide drift.
+ci: lint synth
 	$(PY) -m tools.export_contracts --check
+	$(MAKE) test evals evals-live-dry PY="$(PY)"

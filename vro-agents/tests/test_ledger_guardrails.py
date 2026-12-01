@@ -2,9 +2,9 @@ import unittest
 from datetime import timedelta
 
 from tests.helpers import FROZEN, Base
-from vro.llm_gateway import BudgetExceeded, Gateway, KillSwitchActive, LLMRequest, redact
+from vro.llm_gateway import BudgetExceeded, KillSwitchActive, LLMRequest, redact
 from vro.models import AgentResult, Claim, Evidence
-from vro.tools import FORBIDDEN_TOOL_FRAGMENTS, Tool, ToolDenied, ToolRegistry, LoopBoundExceeded
+from vro.tools import FORBIDDEN_TOOL_FRAGMENTS, Tool, ToolDenied, LoopBoundExceeded
 from vro.util import set_now
 from vro.validators import language_safety, validate_result
 from evals.harness import ANALYST, SPONSOR, load

@@ -297,7 +297,7 @@ def _cross_border(f: Facts) -> bool:
     for j in f.intake["jurisdictions"]:
         allowed |= REGION_COUNTRIES.get(j, set())
     locs = [x.strip().upper()[:2] for x in f.intake["data_access"].get("storage_locations", []) if x.strip()]
-    return bool(allowed and any(l not in allowed for l in locs))
+    return bool(allowed and any(loc not in allowed for loc in locs))
 
 
 def privacy_contract(f: Facts) -> Out:
@@ -328,7 +328,7 @@ def privacy_contract(f: Facts) -> Out:
                       "Require SCCs/BCRs or an adequacy basis before onboarding.")
     if "IN" in f.intake["jurisdictions"] and f.policy.regions.get("IN", {}).get("data_localisation_check"):
         locs = [x.strip().upper()[:2] for x in f.intake["data_access"].get("storage_locations", []) if x.strip()]
-        if locs and any(l != "IN" for l in locs) and f.handles_pii:
+        if locs and any(loc != "IN" for loc in locs) and f.handles_pii:
             cid = f.gap_claim("regulatory_data_location", f.intake["legal_name"], f"Declared storage locations include {locs}, outside India.", locs)
             o.fnd("regulatory", "MEDIUM", "Data location may conflict with localisation expectations (VERIFY with Compliance)",
                   "Intake declares storage outside India for personal data.", [cid], "REG-001", f.policy.regulation_ref(["IN"], "privacy"))

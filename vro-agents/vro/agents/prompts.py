@@ -45,7 +45,8 @@ def untrusted_block(doc_id: str, pages: list[str], max_chars: int = 60000) -> st
     import re
     body = []
     for i, p in enumerate(pages, 1):
-        body.append(f"[[PAGE {i}]]\n{re.sub(r'https?://\S+', '[link removed]', p)}")
+        clean = re.sub(r"https?://\S+", "[link removed]", p)
+        body.append(f"[[PAGE {i}]]\n{clean}")
     text = "\n".join(body)
     if len(text) > max_chars:
         text = text[:max_chars] + "\n[truncated]"

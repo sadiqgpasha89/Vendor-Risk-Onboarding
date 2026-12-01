@@ -26,7 +26,7 @@ class HappyPath(Base):
             self.assertTrue(a["approver_id"].startswith("u_"))
 
     def test_findings_all_cite_claims_with_evidence(self):
-        r = drive(self.svc, self.wf, "contract_gaps", finish=False)
+        drive(self.svc, self.wf, "contract_gaps", finish=False)
         for f in self.svc.store.query("SELECT claim_ids FROM findings WHERE status='OPEN'"):
             self.assertTrue(f["claim_ids"])
             for cid in f["claim_ids"]:

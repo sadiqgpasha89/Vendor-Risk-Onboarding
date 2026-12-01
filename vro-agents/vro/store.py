@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
-from .util import canonical_json, iso, new_id, now, sha256_text
+from .util import canonical_json, iso, now, sha256_text
 
 DB_ERRORS: tuple = (sqlite3.DatabaseError,)     # vro.store_pg extends this with the Postgres driver's error type
 

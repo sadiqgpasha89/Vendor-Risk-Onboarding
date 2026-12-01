@@ -3,4 +3,5 @@ __pycache__/
 .env
 data/vro.db*
 evals/last_report.json
+evals/test_report.json
 evals/live_report.json

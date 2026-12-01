@@ -1,0 +1,3 @@
+# Reviewed false positives (fingerprints). Never add a real secret here: rotate it instead.
+# docs/api_guide.md in the initial snapshot: a truncated JWT header ("eyJ...s...") used as a response example, not a token.
+7834db9b9a8bde4123e0c49fba4242c164c5dff5:docs/api_guide.md:generic-api-key:22

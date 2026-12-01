@@ -1,0 +1,2 @@
+# Reviewed exceptions to the image scan. Each entry needs a reason, an owner and a review date in a comment. Changes need review.
+ignore: []

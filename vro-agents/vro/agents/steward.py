@@ -1,7 +1,6 @@
 """A11 Memory Steward: deterministic staleness sweep over TRUSTED claims (R5: stale != deleted) and optional re-verification."""
 from __future__ import annotations
 
-from ..util import now
 from .services import Services
 
 

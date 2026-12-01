@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .models import AgentResult, Claim, Evidence
+from .models import AgentResult, Claim
 from .offline import object_supported
 from .quotes import locate_quote
 from .store import Store

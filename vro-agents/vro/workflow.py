@@ -13,7 +13,7 @@ from . import docproc
 from .agents import assess as assess_mod
 from .agents import comms, intake as intake_agent, reader, screening_agent, steward, tiering, verifier
 from .agents.services import Services
-from .models import GateDecision, Question, VendorIntake
+from .models import GateDecision, VendorIntake
 from .policy import EMERGENCY_FROM, PolicyError
 from .util import iso, new_id, now, parse_date
 

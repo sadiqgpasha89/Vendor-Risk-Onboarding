@@ -2,7 +2,8 @@
 -- `CREATE EXTENSION vector` by a superuser / on managed Postgres: Cloud SQL, RDS, Azure, Supabase all offer it).
 -- :embed_dim is substituted by the migration runner (VRO_EMBED_DIM). Changing the embedding model with a different dimension
 -- needs a NEW migration that re-creates `vec` and re-indexes documents; never edit this file after it has been applied.
-CREATE EXTENSION IF NOT EXISTS vector;
+-- Installed in `public` so every application schema (which has public on its search_path) can use the type.
+CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
 ALTER TABLE doc_chunks ADD COLUMN IF NOT EXISTS vec vector(:embed_dim);
 ALTER TABLE doc_chunks ADD COLUMN IF NOT EXISTS tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(text, ''))) STORED;
 CREATE INDEX IF NOT EXISTS ix_chunks_tsv ON doc_chunks USING gin(tsv);

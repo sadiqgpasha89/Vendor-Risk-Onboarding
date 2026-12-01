@@ -8,7 +8,9 @@ from tests import pdfmaker as pm
 from vro import docproc, pdfparse
 
 try:
-    import pdfplumber, pypdf, reportlab  # noqa: F401
+    import pdfplumber  # noqa: F401
+    import pypdf  # noqa: F401
+    import reportlab  # noqa: F401
     HAVE = True
 except ImportError:
     HAVE = False
