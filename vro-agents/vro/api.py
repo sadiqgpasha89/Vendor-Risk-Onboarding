@@ -29,7 +29,8 @@ from . import packet as packet_mod
 from .agents.services import Services
 from .config import ROOT, Settings, is_production
 from .llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
-from .jobs import JobRunner
+from .handlers import build_handlers
+from .jobs import QueueFull, Worker
 from .models import GateDecision
 from .obs import Histogram, init_tracing, log, setup_logging, span
 from .store import make_store
@@ -95,6 +96,8 @@ AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("POST", "/v1/admin/sweep", "sweep", ("admin",)),
     ("POST", "/v1/admin/audit/verify", "audit_verify", ("admin",)),
     ("GET", "/v1/jobs/{jid}", "job_get", VIEW),
+    ("GET", "/v1/admin/jobs", "admin_jobs", ("admin",)),
+    ("POST", "/v1/admin/jobs/{jid}/retry", "admin_job_retry", ("admin",)),
     ("GET", "/v1/dev/scenarios", "dev_scenarios", ("read", "create_case")),
     ("POST", "/v1/dev/scenarios/{key}/load", "dev_load", ("create_case",)),
 )
@@ -145,6 +148,7 @@ class Auth:
     def actor(self, request: Request) -> Actor:
         if cached := getattr(request.state, "actor", None):      # authenticate and rate limit once per request
             return cached
+        self.svc.refresh_policy()
         s, svc = self.svc.settings, self.svc
         h = request.headers.get("authorization", "")
         if not h.lower().startswith("bearer "):
@@ -233,8 +237,10 @@ def build_app(svc: Services | None = None) -> Starlette:
     C = Ctx(svc)
     st, wf = svc.store, C.wf
     svc.auth = Auth(svc)
-    jobs = JobRunner(st, svc.settings.job_workers)
-    svc.jobs = jobs
+    jobs = svc.jobs
+    embedded = Worker(jobs, build_handlers(svc, wf), concurrency=svc.settings.job_embedded_workers) if svc.settings.job_embedded_workers else None
+    if embedded:
+        embedded.start()
 
     isolation_cache: list = [float("-inf"), []]
     prod = is_production(svc.settings.app_env)
@@ -322,9 +328,16 @@ def build_app(svc: Services | None = None) -> Starlette:
         L.append("# TYPE vro_claims gauge")
         for r in st.query("SELECT status, COUNT(*) n FROM claims GROUP BY status"):
             L.append(f'vro_claims{{status="{r["status"]}"}} {r["n"]}')
+        stats = jobs.stats()
         L.append("# TYPE vro_jobs gauge")
-        for r in st.query("SELECT status, COUNT(*) n FROM jobs GROUP BY status"):
-            L.append(f'vro_jobs{{status="{r["status"]}"}} {r["n"]}')
+        for status in ("QUEUED", "RUNNING", "DONE", "FAILED", "DEAD"):          # queue depth, running, failures and dead letters
+            L.append(f'vro_jobs{{status="{status}"}} {sum(t["counts"].get(status, 0) for t in stats.values())}')
+        L.append("# TYPE vro_jobs_tenant gauge")
+        for tenant, t in sorted(stats.items()):
+            label = re.sub(r"[^A-Za-z0-9_.-]", "_", tenant)
+            L += [f'vro_jobs_tenant{{tenant="{label}",status="{s}"}} {n}' for s, n in sorted(t["counts"].items())]
+            L.append(f'vro_job_retries_total{{tenant="{label}"}} {t["retries"]}')
+        L.append(f'vro_job_oldest_queued_age_seconds {max([t["oldest_queued_age_s"] for t in stats.values()], default=0.0)}')
         r = st.one("SELECT COALESCE(SUM(cost_usd),0) c, COUNT(*) n FROM agent_runs")
         g = svc.gateway
         L += [f"vro_agent_cost_usd_total {r['c']}", f"vro_agent_runs_total {r['n']}", f"vro_llm_calls_total {g.stats['calls']}", f"vro_llm_retries_total {g.stats['retries']}",
@@ -456,7 +469,11 @@ def build_app(svc: Services | None = None) -> Starlette:
             if request.query_params.get("async") == "1":      # slow model calls: return 202 and poll /v1/jobs/{id}
                 wf.visible(cid, actor)
                 need(actor, svc, "case_advance")
-                job = jobs.submit(actor.tenant_id, cid, "advance", actor.user_id, lambda: {"state": wf.advance(cid)["state"]})
+                key, prior = idem(request, actor)
+                if prior:
+                    return JSONResponse(prior, status_code=202, headers={"Idempotent-Replay": "true"})
+                job = jobs.submit(actor.tenant_id, "advance", case_id=cid, requested_by=actor.user_id)
+                remember(key, {"job_id": job["job_id"], "status": job["status"]}, actor)
                 return JSONResponse({"job_id": job["job_id"], "status": job["status"]}, status_code=202, headers={"Location": f"/v1/jobs/{job['job_id']}"})
             c = wf.request_advance(actor, cid)
         else:
@@ -567,9 +584,23 @@ def build_app(svc: Services | None = None) -> Starlette:
         if not a["eval_passed"]:
             raise PolicyError("E_EVAL_GATE", "policy pack has not passed the evaluation gate (R9)")
         svc.reload_policy(a["pack"])
+        st.set_flag("policy_pack", a["pack"], actor.user_id)      # workers and other replicas follow
         st.update("policy_activations", "activation_id", a["activation_id"], {"status": "ACTIVE", "approved_by": actor.user_id, "decided_at": iso(now())})
         st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_ACTIVATED", "policy", a["activation_id"], {"pack": a["pack"], "version": svc.policy.version})
         return JSONResponse({"status": "ACTIVE", "policy_version": svc.policy.version})
+
+    def admin_jobs(request):
+        actor = actor_of(request, svc)
+        status = request.query_params.get("status", "DEAD")
+        rows = st.query("SELECT * FROM jobs WHERE tenant_id=? AND status=? ORDER BY created_at DESC LIMIT 200", (actor.tenant_id, status))
+        return JSONResponse({"jobs": rows})
+
+    def admin_job_retry(request):
+        actor = actor_of(request, svc)
+        j = jobs.retry(actor.tenant_id, request.path_params["jid"], actor.user_id)
+        if not j:
+            raise ApiError(409, "E_JOB", "no dead or failed job with that id can be re-queued")
+        return JSONResponse({"job_id": j["job_id"], "status": j["status"]})
 
     def admin_sanctions(request):
         actor = actor_of(request, svc)
@@ -596,8 +627,11 @@ def build_app(svc: Services | None = None) -> Starlette:
     def sweep(request):
         actor = actor_of(request, svc)
         need(actor, svc, "admin")
-        out = wf.sweep(actor.tenant_id)
-        out["orphaned_jobs"] = jobs.reap(actor.tenant_id)
+        if svc.settings.job_mode == "queue":
+            job = jobs.submit(actor.tenant_id, "sweep", requested_by=actor.user_id, limit=False)
+            out = {"job_id": job["job_id"], "status": job["status"]}
+        else:
+            out = wf.sweep(actor.tenant_id)
         out["audit_chain_ok"] = _verify_audit(actor.user_id)["ok"]
         return JSONResponse(out)
 
@@ -618,7 +652,10 @@ def build_app(svc: Services | None = None) -> Starlette:
         j = st.one("SELECT * FROM jobs WHERE job_id=? AND tenant_id=?", (request.path_params["jid"], actor.tenant_id))
         if not j:
             raise NotFound(request.path_params["jid"])
-        wf.visible(j["case_id"], actor)
+        if j["case_id"]:
+            wf.visible(j["case_id"], actor)
+        else:
+            need(actor, svc, "read")
         return JSONResponse(j)
 
     # ---- dev/demo helpers (only when dev auth is on): load a SYNTHETIC scenario as a new case
@@ -727,7 +764,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         "audit_case": audit_case, "audit_export": audit_export, "vendor_timeline": vendor_timeline, "kpis": kpis, "admin_sanctions": admin_sanctions,
         "admin_sanctions_decide": admin_sanctions_decide, "admin_status": admin_status, "admin_kill": admin_kill, "policy_request": policy_request,
         "policy_eval": policy_eval, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
-        "dev_scenarios": dev_scenarios, "dev_load": dev_load,
+        "dev_scenarios": dev_scenarios, "dev_load": dev_load, "admin_jobs": admin_jobs, "admin_job_retry": admin_job_retry,
     }
     routes = [Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics))]
     routes += [Route(path, offload(secured(handlers[name], perms)), methods=[method]) for method, path, name, perms in AUTHZ]
@@ -786,6 +823,8 @@ def build_app(svc: Services | None = None) -> Starlette:
                                            "details": [{"loc": list(x["loc"]), "msg": x["msg"]} for x in e.errors()]}}, status_code=422)
         if isinstance(e, ScreeningBlocked):
             return jerr(409, "E_SCREENING_BLOCKED", str(e), trace)
+        if isinstance(e, QueueFull):
+            return jerr(429, "E_QUEUE_FULL", str(e), trace, {"Retry-After": "30"})
         if isinstance(e, KillSwitchActive):
             return jerr(503, "E_KILL_SWITCH", str(e), trace)
         if isinstance(e, BudgetExceeded):
@@ -798,6 +837,8 @@ def build_app(svc: Services | None = None) -> Starlette:
     async def lifespan(_app):                              # the thread limiter exists only inside the running event loop
         anyio.to_thread.current_default_thread_limiter().total_tokens = svc.settings.api_threads
         yield
+        if embedded:
+            await anyio.to_thread.run_sync(embedded.stop, svc.settings.job_drain_s)
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.add_middleware(Middleware)

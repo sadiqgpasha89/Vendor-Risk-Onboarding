@@ -23,7 +23,7 @@ def make_gap_claim(svc: Services, case: dict):
     return gap
 
 
-def assess(svc: Services, case: dict, mode: str = "final", portfolio: bool = True) -> dict:
+def assess(svc: Services, case: dict, mode: str = "final", portfolio: bool = True, on_commit=None) -> dict:
     """mode='provisional' uses all active claims (pre-verification); mode='final' uses TRUSTED claims only (R2/§9)."""
     case = svc.case(case["case_id"])
     tier = case["final_tier"] or case["proposed_tier"] or 2
@@ -52,12 +52,12 @@ def assess(svc: Services, case: dict, mode: str = "final", portfolio: bool = Tru
     # carry over human disputes/dispositions for identical findings, then supersede the previous pass
     prior = svc.store.query("SELECT * FROM findings WHERE case_id=? AND status='OPEN'", (case["case_id"],))
     carry = {(p["rule_id"], tuple(sorted(p["claim_ids"] or []))): p for p in prior}
-    svc.store.execute("UPDATE findings SET status='SUPERSEDED' WHERE case_id=? AND status='OPEN'", (case["case_id"],))
-    persisted = []
+    persisted: list[str] = []
+    rows: list[dict] = []
     for f in findings:
         p = carry.get((f.rule_id, tuple(sorted(f.claim_ids))))
         fid = new_id("f_")
-        svc.store.insert("findings", {
+        rows.append({
             "finding_id": fid, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "domain": f.domain, "severity": f.severity,
             "title": f.title, "description": f.description, "claim_ids": f.claim_ids, "regulation_refs": f.regulation_refs,
             "remediation": f.remediation, "status": "OPEN", "rule_id": f.rule_id, "created_at": iso(now()),
@@ -72,11 +72,17 @@ def assess(svc: Services, case: dict, mode: str = "final", portfolio: bool = Tru
     unverified = len([c for c in svc.ledger.get_claims(case["tenant_id"], case["vendor_id"]) if c["status"] == "UNTRUSTED"])
     narrative = _narrative(svc, case, tier, inh.inherent_score, res, findings, unverified, missing)
     aid = new_id("as_")
-    svc.store.insert("assessments", {"assessment_id": aid, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "scoring_version": svc.scoring.version,
-                                     "inherent": inh.model_dump(), "control_effectiveness": ce, "residual": {**res, "mode": mode}, "tier": tier,
-                                     "overrides": None, "narrative": narrative, "created_at": iso(now())})
-    svc.store.audit(case["tenant_id"], "A5-A9", "agent", f"ASSESSMENT_{mode.upper()}", "case", case["case_id"],
-                    {"assessment_id": aid, "band": res["band"], "findings": len(findings), "specialists": ran})
+    with svc.store.tx():                 # findings, assessment and audit appear together: the model call above is already finished
+        svc.store.execute("UPDATE findings SET status='SUPERSEDED' WHERE case_id=? AND status='OPEN'", (case["case_id"],))
+        for row in rows:
+            svc.store.insert("findings", row)
+        svc.store.insert("assessments", {"assessment_id": aid, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "scoring_version": svc.scoring.version,
+                                         "inherent": inh.model_dump(), "control_effectiveness": ce, "residual": {**res, "mode": mode}, "tier": tier,
+                                         "overrides": None, "narrative": narrative, "created_at": iso(now())})
+        svc.store.audit(case["tenant_id"], "A5-A9", "agent", f"ASSESSMENT_{mode.upper()}", "case", case["case_id"],
+                        {"assessment_id": aid, "band": res["band"], "findings": len(findings), "specialists": ran})
+        if on_commit:
+            on_commit(aid)
     return {"assessment_id": aid, "residual": res, "findings": len(findings), "finding_ids": persisted, "missing_docs": missing,
             "unverified": unverified, "specialists": ran}
 

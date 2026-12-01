@@ -1,7 +1,7 @@
 PY ?= python3
 export PYTHONPATH := .
 
-.PHONY: help synth test evals evals-live evals-live-dry contracts run demo lint ci smoke
+.PHONY: help synth test evals evals-live evals-live-dry contracts run demo lint ci smoke worker
 
 help:
 	@echo "make synth      generate synthetic data (deterministic)"
@@ -32,6 +32,9 @@ evals-live-dry:
 
 contracts:
 	$(PY) -m tools.export_contracts
+
+worker:
+	$(PY) -m vro.worker
 
 run: synth
 	$(PY) -m uvicorn "vro.api:create_app" --factory --host 0.0.0.0 --port 8000

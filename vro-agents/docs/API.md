@@ -30,6 +30,8 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | GET | `/v1/audit/export` | `audit_export` | Tenant audit export with chain verification |
 | GET | `/v1/vendors/{vid}/timeline` | `read` | Vendor history |
 | GET | `/v1/kpis` | `read` | Tenant KPIs |
+| GET | `/v1/admin/jobs` | `admin` | The tenant's jobs by `?status=` (default `DEAD`) |
+| POST | `/v1/admin/jobs/{jid}/retry` | `admin` | Re-queue a dead or failed job |
 | GET | `/v1/admin/sanctions` | `admin` | Screening health, active list versions and history |
 | POST | `/v1/admin/sanctions/{vid}/{action}` | `admin` | `activate` (rollback or accept a held version) or `resolve` (a failed refresh), with `rationale` |
 | GET | `/v1/admin/status` | `admin` | Switches, policy, audit chain |
@@ -37,9 +39,11 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | POST | `/v1/admin/policy/requests` | `policy_activate` | Request a policy pack activation |
 | POST | `/v1/admin/policy/requests/{aid}/eval` | `policy_activate` | Run the evaluation gate |
 | POST | `/v1/admin/policy/requests/{aid}/approve` | `policy_activate`, second person | Activate |
-| POST | `/v1/admin/sweep` | `admin` | SLA, orphaned job and audit sweep |
+| POST | `/v1/admin/sweep` | `admin` | SLA, staleness and audit sweep (queued as a job in queue mode) |
 | POST | `/v1/admin/audit/verify` | `admin` | Verify the audit chain |
 | GET | `/v1/jobs/{jid}` | `read` or `read_own` | Async job status |
 | GET | `/v1/dev/scenarios` | `read` or `create_case` | List synthetic scenarios |
 | POST | `/v1/dev/scenarios/{key}/load` | `create_case` | Load one as a case |
 | POST | `/v1/webhooks/{source}` | HMAC signature | `sanctions-list-updated` (see SANCTIONS.md), `vendor-portal` |
+
+In queue mode (always in production) actions that continue a case return its current state; poll the case, or the job from `advance?async=1`.

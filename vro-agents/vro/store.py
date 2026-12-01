@@ -91,7 +91,8 @@ CREATE TABLE IF NOT EXISTS feedback(feedback_id TEXT PRIMARY KEY, tenant_id TEXT
 CREATE TABLE IF NOT EXISTS policy_activations(activation_id TEXT PRIMARY KEY, tenant_id TEXT, pack TEXT, status TEXT,
   requested_by TEXT, approved_by TEXT, eval_passed INTEGER, created_at TEXT, decided_at TEXT);
 CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, kind TEXT, status TEXT, requested_by TEXT,
-  result TEXT, error TEXT, created_at TEXT, started_at TEXT, finished_at TEXT);
+  result TEXT, error TEXT, created_at TEXT, started_at TEXT, finished_at TEXT, dedup_key TEXT, payload TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5, rerun INTEGER NOT NULL DEFAULT 0, run_after TEXT, lease_owner TEXT, lease_expires TEXT, heartbeat_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_jobs_case ON jobs(case_id, status);
 """
 
@@ -132,11 +133,16 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self._klocks: dict[str, threading.RLock] = {}
+        self._tx_depth = 0
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL") if path != ":memory:" else None
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.executescript(SCHEMA)
             self._add_missing_columns()
+            # after the columns exist (a database from an older build gets them just above)
+            self.db.execute("UPDATE jobs SET status='FAILED', error='superseded by the durable queue; re-submit' "
+                            "WHERE status IN ('QUEUED','RUNNING') AND dedup_key IS NULL")
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_jobs_live ON jobs(tenant_id, dedup_key) WHERE status IN ('QUEUED','RUNNING')")
 
     @contextmanager
     def advisory_lock(self, key: str):
@@ -157,23 +163,33 @@ class Store:
 
     def _add_missing_columns(self) -> None:
         """Forward-only column additions for databases created by an older build (CREATE TABLE IF NOT EXISTS never alters a table)."""
-        for table, cols in (("documents", ("ocr_quality", "parse_meta")), ("screening_results", ("superseded_at", "stale_reason"))):
+        added = {"documents": ("ocr_quality TEXT", "parse_meta TEXT"), "screening_results": ("superseded_at TEXT", "stale_reason TEXT"),
+                 "jobs": ("dedup_key TEXT", "payload TEXT", "attempts INTEGER NOT NULL DEFAULT 0", "max_attempts INTEGER NOT NULL DEFAULT 5",
+                          "rerun INTEGER NOT NULL DEFAULT 0", "run_after TEXT", "lease_owner TEXT", "lease_expires TEXT", "heartbeat_at TEXT")}
+        for table, cols in added.items():
             have = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})").fetchall()}
             for col in cols:
-                if col not in have:
-                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+                if col.split()[0] not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
 
     # ---- generic helpers -------------------------------------------------
     @contextmanager
     def tx(self):
+        """All-or-nothing group of writes. Re-entrant (an inner block joins the outer one). Keep it short: no model calls inside."""
         with self.lock:
-            self.db.execute("BEGIN")
+            if self._tx_depth:
+                yield
+                return
+            self.db.execute("BEGIN IMMEDIATE")
+            self._tx_depth = 1
             try:
                 yield
                 self.db.execute("COMMIT")
-            except Exception:
+            except BaseException:            # including an interrupted thread: never leave a transaction open
                 self.db.execute("ROLLBACK")
                 raise
+            finally:
+                self._tx_depth = 0
 
     def insert(self, table: str, row: dict) -> None:
         cols = list(row)
@@ -201,9 +217,10 @@ class Store:
         rows = self.query(sql, params)
         return rows[0] if rows else None
 
-    def execute(self, sql: str, params: Iterable = ()) -> None:
+    def execute(self, sql: str, params: Iterable = ()) -> int:
+        """Returns the number of rows changed."""
         with self.lock:
-            self.db.execute(sql, tuple(params))
+            return self.db.execute(sql, tuple(params)).rowcount
 
     # ---- audit chain -------------------------------------------------------
     def audit(self, tenant_id: str | None, actor: str, actor_type: str, action: str, entity_type: str,

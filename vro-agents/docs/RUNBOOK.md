@@ -10,8 +10,8 @@ API p95 < 500 ms for reads; advance (async) accepted < 1 s; 99.5 % availability;
 Alerts: `/readyz` failing > 2 min; 5xx > 2 %; circuit breaker open > 5 min; `vro_rate_limited_total` spike; job queue age > 15 min; audit verify failure (page immediately).
 
 ## Routine
-- Start: apply migrations (`python -m vro.store --migrate` or the init job), then roll the Deployment.
-- Stop: scale to 0; in-flight jobs are reaped as orphans on next start.
+- Start: run the migration job (`python -m vro.cli db migrate`, [POSTGRES.md](POSTGRES.md)), then roll the API and worker Deployments.
+- Stop: scale workers to 0; they drain, hand unfinished jobs back, and the next worker continues them ([JOBS.md](JOBS.md)).
 - Kill switch: `POST /v1/admin/kill-switch {"on": true}` (admin) stops agent runs; humans can still review.
 
 ## Incidents
@@ -21,7 +21,7 @@ Alerts: `/readyz` failing > 2 min; 5xx > 2 %; circuit breaker open > 5 min; `vro
 
 **Audit chain break (SEV1)** — `/v1/admin/audit/verify` returns a first bad seq. Freeze approvals (kill switch), snapshot the DB, do not "repair" rows. Compare with last backup and anchored head hash; open a security incident.
 
-**Stuck/orphaned jobs** — jobs in RUNNING beyond `orphan_after_s` are marked FAILED by the sweep; re-trigger advance. Check pod restarts/OOM.
+**Stuck or dead jobs** — see [JOBS.md](JOBS.md#operating). Expired leases are taken over automatically; dead jobs need an administrator.
 
 **DB failover / restore** — Postgres: promote replica, update `VRO_DATABASE_URL`, `/readyz` must pass, then run audit verify. PITR restore: restore to new instance, verify chain, switch over.
 

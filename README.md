@@ -22,7 +22,7 @@ make evals       # evaluation suite with merge gates
 make run         # API + UI at http://localhost:8000 (SQLite, offline rules provider)
 ```
 
-With Docker (API + PostgreSQL/pgvector + Redis, bound to 127.0.0.1):
+With Docker (API + worker + PostgreSQL/pgvector + Redis, bound to 127.0.0.1):
 
 ```bash
 make up          # build and start, waits until healthy
@@ -63,6 +63,7 @@ FINAL_APPROVAL (G4) → ONBOARDED → MONITORING`, plus `ON_HOLD`, `REJECTED` an
 - [API reference](vro-agents/docs/API.md)
 - [Architecture](vro-agents/docs/ARCHITECTURE.md) and [decision records](vro-agents/docs/adr/)
 - [Security model](vro-agents/docs/SECURITY.md) and [threat model](vro-agents/docs/THREAT_MODEL.md)
+- [Jobs and workers](vro-agents/docs/JOBS.md)
 - [Access control](vro-agents/docs/ACCESS_CONTROL.md)
 - [Sanctions screening](vro-agents/docs/SANCTIONS.md)
 - [PostgreSQL](vro-agents/docs/POSTGRES.md), [runbook](vro-agents/docs/RUNBOOK.md), [live LLM](vro-agents/docs/LIVE_LLM.md)

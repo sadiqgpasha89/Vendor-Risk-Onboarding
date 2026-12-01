@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -35,6 +36,14 @@ class ApiBase(Base):
         r = self.c.post("/v1/cases", json_body=intake, token=token)
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()["case_id"], docs
+
+    def wait_for_job(self, job_id, tenant="t_demo"):
+        for _ in range(200):
+            j = self.svc.store.one("SELECT * FROM jobs WHERE job_id=?", (job_id,))
+            if j["status"] not in ("QUEUED", "RUNNING"):
+                return j
+            time.sleep(0.02)
+        self.fail(f"job did not finish: {j}")
 
     def upload(self, cid, name, data, token=AN):
         return self.c.post(f"/v1/cases/{cid}/documents", json_body={"filename": name, "content_base64": base64.b64encode(data).decode()}, token=token)

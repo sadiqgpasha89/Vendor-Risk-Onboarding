@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import functools
+
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -24,6 +26,15 @@ class StaleChange:
     claim_id: str
     rule: str
     reason: str
+
+
+def _atomic(fn):
+    """A claim change, its version row, evidence and audit event commit together."""
+    @functools.wraps(fn)
+    def wrapper(self, *a, **k):
+        with self.store.tx():
+            return fn(self, *a, **k)
+    return wrapper
 
 
 class Ledger:
@@ -62,6 +73,7 @@ class Ledger:
             "quote_hash": sha256_text(squash(ev.quote or "").casefold()) if ev.quote else None,
             "source_sha256": ev.source_sha256, "source_version": ev.source_version, "retrieved_at": iso(ev.retrieved_at), "stance": ev.stance})
 
+    @_atomic
     def set_status(self, claim_id: str, status: str, by: str, reason: str, stale_reason: str | None = None,
                    statement: str | None = None) -> None:
         c = self.store.get("claims", "claim_id", claim_id)
@@ -188,6 +200,7 @@ class Ledger:
         return self._bulk_stale(rows, "ST-010", f"material change event: {kind}", by)
 
     # ------------------------------------------------------------------ correction in the flow of work
+    @_atomic
     def verify_claim(self, tenant_id: str, claim_id: str, by: str = "A11:memory_steward") -> dict:
         """Re-verify a STALE/UNTRUSTED claim against the CURRENT source. Confirmed -> TRUSTED (new version, fresh evidence).
         Contradicted -> REFUTED. Cannot decide offline (e.g. list rescreen, no newer doc) -> stays STALE + needs_human."""

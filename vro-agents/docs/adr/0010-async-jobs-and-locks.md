@@ -1,6 +1,6 @@
 # ADR-0010 Async jobs and per-case locks
 
-Status: accepted
+Status: job execution superseded by ADR-0016; per-case locks still apply
 
 ## Context
 Advance can run for minutes and must not block the event loop or race.

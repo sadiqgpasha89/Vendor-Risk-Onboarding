@@ -81,9 +81,17 @@ class Workflow:
         return c
 
     def request_advance(self, actor: Actor, case_id: str) -> dict:
-        """A person asking the engine to run. (The engine itself calls advance() after other, separately authorised actions.)"""
+        """A person asking the engine to run. (The engine itself continues after other, separately authorised actions.)"""
         self._authorised(case_id, actor, "case_advance")
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
+
+    def _continue(self, case_id: str, by: str = "system:workflow") -> dict:
+        """Drive the automated stages: here (inline mode) or through the durable queue (queue mode)."""
+        if self.svc.settings.job_mode != "queue":
+            return self.advance(case_id)
+        case = self.case(case_id)
+        self.svc.jobs.submit(case["tenant_id"], "advance", case_id=case_id, requested_by=by, limit=False)
+        return case
 
     def _ctx(self, case: dict, **upd) -> dict:
         ctx = dict(case.get("context") or {})
@@ -93,6 +101,10 @@ class Workflow:
 
     def _to(self, case: dict, new: str, actor: str, reason: str = "") -> dict:
         self.policy.check_transition(case["state"], new)
+        with self.store.tx():                  # the state change and its audit event are one unit
+            return self._write_state(case, new, actor, reason)
+
+    def _write_state(self, case: dict, new: str, actor: str, reason: str) -> None:
         self.store.update("cases", "case_id", case["case_id"], {"state": new, "updated_at": iso(now())})
         self.store.audit(case["tenant_id"], actor, "system" if actor.startswith("system") else "human", "STATE_CHANGE", "case", case["case_id"],
                          {"from": case["state"], "to": new, "reason": reason})
@@ -106,10 +118,11 @@ class Workflow:
             return ex["task_id"]
         tier = case["final_tier"] or case["proposed_tier"]
         tid = new_id("gt_")
-        self.store.insert("gate_tasks", {"task_id": tid, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "gate": gate, "status": "OPEN",
-                                         "role_required": self.policy.gate_roles(gate, tier), "created_at": iso(now()),
-                                         "due_at": iso(now() + timedelta(hours=self.policy.sla_hours(gate, tier))), "payload": payload or {}})
-        self.store.audit(case["tenant_id"], "system:workflow", "system", "GATE_OPENED", "case", case["case_id"], {"gate": gate, "task_id": tid})
+        with self.store.tx():
+            self.store.insert("gate_tasks", {"task_id": tid, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "gate": gate, "status": "OPEN",
+                                             "role_required": self.policy.gate_roles(gate, tier), "created_at": iso(now()),
+                                             "due_at": iso(now() + timedelta(hours=self.policy.sla_hours(gate, tier))), "payload": payload or {}})
+            self.store.audit(case["tenant_id"], "system:workflow", "system", "GATE_OPENED", "case", case["case_id"], {"gate": gate, "task_id": tid})
         return tid
 
     def _close_task(self, case_id: str, gate: str, by: str) -> None:
@@ -149,7 +162,7 @@ class Workflow:
                                     "intake": vi.model_dump(), "jurisdictions": vi.jurisdictions, "emergency": vi.emergency, "context": {},
                                     "created_at": ts, "updated_at": ts})
         self.store.audit(actor.tenant_id, actor.user_id, "human", "CASE_CREATED", "case", cid, {"vendor": vi.legal_name})
-        return self.advance(cid)
+        return self._continue(cid, actor.user_id)
 
     # ------------------------------------------------------------------ documents
     @case_locked
@@ -201,18 +214,21 @@ class Workflow:
         if case["state"] in ("VERIFICATION", "HUMAN_REVIEW") or (case["state"] in ("MONITORING",) and prev):
             self._close_task(case_id, "G3", "system")
             self._to(case, "ASSESSMENT", "system:workflow", "new or updated evidence received")
-        self.advance(case_id)
+        self._continue(case_id, actor.user_id)
         return {"doc_id": did, "status": "ACCEPTED", "doc_type": dtype, "supersedes": prev["doc_id"] if prev else None,
                 "flags": [f["kind"] for f in pd.injection_flags]}
 
     # ------------------------------------------------------------------ engine
     @case_locked
     def advance(self, case_id: str) -> dict:
+        """Run automated stages until a person or missing input is needed. The case is locked per stage, not for the whole run, so people can
+        act between stages. Safe to repeat after a crash at any point."""
         for _ in range(25):
-            case = self.case(case_id)
-            fn = getattr(self, "_st_" + case["state"].lower(), None)
-            if not fn or not fn(case):
-                break
+            with self.store.advisory_lock(f"case:{case_id}"):
+                case = self.case(case_id)
+                fn = getattr(self, "_st_" + case["state"].lower(), None)
+                if not fn or not fn(case):
+                    break
         return self.case(case_id)
 
     def _st_new(self, case):
@@ -349,7 +365,13 @@ class Workflow:
 
     def _st_verification(self, case):
         v = verifier.run(self.svc, case)
-        a = assess_mod.assess(self.svc, case, "final")
+        pending = (self.case(case["case_id"]).get("context") or {}).get("pending_assessment")
+        row = pending and self.store.get("assessments", "assessment_id", pending)
+        if row:                      # an earlier attempt committed the assessment and was interrupted: do not assess twice
+            a = {"assessment_id": pending, "residual": row["residual"], "missing_docs": self.missing_docs(case)}
+        else:
+            a = assess_mod.assess(self.svc, case, "final",
+                                  on_commit=lambda aid: self._ctx(self.case(case["case_id"]), pending_assessment=aid))
         if v.get("refuted"):
             self._question(case, "analyst", f"{v['refuted']} extracted claim(s) failed independent verification and were excluded from scoring.",
                            "Excluded claims count as missing evidence (zero coverage).", False)
@@ -358,8 +380,12 @@ class Workflow:
         crit = [dict(f) for f in self.store.query("SELECT * FROM findings WHERE case_id=? AND status='OPEN' AND severity IN ('CRITICAL','HIGH')", (case["case_id"],))]
         if crit:
             comms.draft_remediation(self.svc, case, crit)
-        self._open_task(case, "G3", {"assessment_id": a["assessment_id"]})
-        self._to(case, "HUMAN_REVIEW", "system:workflow", f"residual {a['residual']['band']}")
+        with self.store.tx():
+            self._open_task(case, "G3", {"assessment_id": a["assessment_id"]})
+            ctx = dict(self.case(case["case_id"]).get("context") or {})
+            ctx.pop("pending_assessment", None)
+            self.store.update("cases", "case_id", case["case_id"], {"context": ctx})
+            self._to(case, "HUMAN_REVIEW", "system:workflow", f"residual {a['residual']['band']}")
         return True
 
     def _st_onboarded(self, case):
@@ -395,7 +421,7 @@ class Workflow:
             self.ensure_current_screening(case)
             case = self.case(case_id)
         handler(case, actor, d)
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     def _g0(self, case, actor, d):
         if case["state"] != "INTAKE_REVIEW" or not self._task(case["case_id"], "G0"):
@@ -454,7 +480,7 @@ class Workflow:
         self.store.audit(case["tenant_id"], actor.user_id, "human", "CONTRACTING_COMPLETE", "case", case_id, {"note": note})
         self._to(case, "FINAL_APPROVAL", actor.user_id, note)
         self._open_task(self.case(case_id), "G4", {})
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     def _g4(self, case, actor, d):
         if case["state"] != "FINAL_APPROVAL":
@@ -511,7 +537,7 @@ class Workflow:
                     self._to(self.case(case_id), "REJECTED", actor.user_id, "sanctions match confirmed by AML")
             elif screening_agent.unresolved(self.svc, case_id) == 0:
                 self._close_task(case_id, "G1", actor.user_id)
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     # Emergency conditional approval (GX): head of TPRM only, sanctions must be resolved, <=30 days.
     @case_locked
@@ -533,7 +559,7 @@ class Workflow:
         self.store.update("cases", "case_id", case_id, {"conditional_expires": iso(exp)})
         self.store.update("vendor", "vendor_id", case["vendor_id"], {"status": "CONDITIONAL", "updated_at": iso(now())})
         self._ctx(case, emergency_approved=True)
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     # ------------------------------------------------------------------ findings / questions / feedback
     @case_locked
@@ -587,7 +613,7 @@ class Workflow:
         case = self._authorised(case_id, actor, "case_advance")
         self._ctx(case, proceed_with_gaps=True)
         self.store.audit(case["tenant_id"], actor.user_id, "human", "PROCEED_WITH_GAPS", "case", case_id, {"missing": self.missing_docs(case)})
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     @case_locked
     def hold(self, actor: Actor, case_id: str, reason: str) -> dict:
@@ -605,7 +631,7 @@ class Workflow:
             raise PolicyError("E_STATE", f"a held case resumes at the stage it was held from ({held_from})")
         to = held_from or "INTAKE_REVIEW"
         self._to(case, to, actor.user_id, "resumed")
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     # ------------------------------------------------------------------ continuous monitoring / sweeps
     @case_locked
@@ -616,7 +642,7 @@ class Workflow:
             self._close_task(case_id, "G3", "system")
             self._to(case, "ASSESSMENT", "system:workflow", f"material change: {kind}")
         self.store.audit(case["tenant_id"], actor.user_id, "human", "MATERIAL_CHANGE", "case", case_id, {"kind": kind})
-        return self.advance(case_id)
+        return self._continue(case_id, actor.user_id)
 
     def rescreen_active(self, tenant_id: str) -> list[str]:
         """A list changed (or was restored): re-screen every live case of the tenant. Returns cases that now need a human review."""
