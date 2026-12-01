@@ -43,7 +43,7 @@ class PureHelpers(unittest.TestCase):
 
     def test_migrations_are_ordered_and_parametrised(self):
         files = sorted(p.name for p in store_pg.MIGRATIONS.glob("*.sql"))
-        self.assertEqual(files, ["0001_init.sql", "0002_pgvector_fts.sql", "0003_rls.sql"])
+        self.assertEqual(files, ["0001_init.sql", "0002_pgvector_fts.sql", "0003_rls.sql", "0004_sanctions_versions.sql"])
         self.assertIn(":embed_dim", (store_pg.MIGRATIONS / "0002_pgvector_fts.sql").read_text())
 
     def test_schema_covers_every_sqlite_table(self):
@@ -56,12 +56,14 @@ class PureHelpers(unittest.TestCase):
     def test_every_sqlite_column_exists_in_pg_schema(self):
         import re
         from vro.store import SCHEMA
-        pgsql = (store_pg.MIGRATIONS / "0001_init.sql").read_text()
+        pgsql = "".join(p.read_text() for p in sorted(store_pg.MIGRATIONS.glob("*.sql")))
+        added = re.findall(r"ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)", pgsql)
         for tbl, body in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)\((.*?)\);", SCHEMA, re.S):
             m = re.search(rf"CREATE TABLE IF NOT EXISTS {tbl}\((.*?)\);", pgsql, re.S)
             self.assertIsNotNone(m, tbl)
+            columns = m.group(1) + "".join(f", {c}" for t, c in added if t == tbl)
             for col in re.findall(r"(?:^|,)\s*(\w+)\s+(?:TEXT|INTEGER|REAL|BLOB)", body):
-                self.assertRegex(m.group(1), rf'(?<![\w"]){col}(?![\w])|"{col}"', f"{tbl}.{col}")
+                self.assertRegex(columns, rf'(?<![\w"]){col}(?![\w])|"{col}"', f"{tbl}.{col}")
 
     def test_make_store_defaults_to_sqlite(self):
         from vro.config import Settings

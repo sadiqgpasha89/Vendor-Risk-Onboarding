@@ -118,6 +118,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Build (same context as `make build`)
         run: docker build -t vro-agents:local -f vro-agents/Dockerfile vro-agents
+      - name: The production image contains no synthetic data
+        run: docker run --rm vro-agents:local python -c "import pathlib,sys; sys.exit(pathlib.Path('/app/data/synth').exists())"
+      - name: Production start-up fails closed without an approved, loaded sanctions list
+        run: |
+          if docker run --rm -e VRO_SANCTIONS_PROFILE=demo vro-agents:local python -c "from vro.api import create_app; create_app()" > out.txt 2>&1; then
+            echo "started in production without configuration"; exit 1; fi
+          grep -q "refusing to start" out.txt
       - name: Scan the image
         uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
         with: {image: "vro-agents:local", fail-build: true, severity-cutoff: high, only-fixed: true, output-format: table}

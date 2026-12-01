@@ -311,20 +311,22 @@ def build_subjects(intake: dict, edges: list[dict], ubo_threshold: float = 25.0)
     return subs, eff
 
 
-def screen_case(intake: dict, edges: list[dict], sl: SanctionsList, review_floor: float,
+def screen_case(intake: dict, edges: list[dict], lists: SanctionsList | list[SanctionsList], review_floor: float,
                 ubo_threshold: float = 25.0, aggregate_threshold: float = 50.0) -> list[dict]:
-    """Returns one record per subject (top candidate always recorded for audit) plus an ownership-aggregate record."""
+    """Screens every subject against every list. Records each list's potential match (or, if none, the single best candidate for audit)
+    plus an ownership-aggregate record."""
+    lists = [lists] if isinstance(lists, SanctionsList) else list(lists)
+    if not lists:
+        raise ValueError("no sanctions list to screen against")
     subjects, eff = build_subjects(intake, edges, ubo_threshold)
     results, flagged_pct = [], 0.0
     # direct declared stake percentages join the effective map (declared owners with no edge data)
     stakes = dict(eff)
     for o in intake.get("declared_owners", []):
         stakes[o["name"]] = max(stakes.get(o["name"], 0.0), float(o["pct"]))
-    for s in subjects:
-        cands = sl.screen(s.name, s.country)
-        top = cands[0] if cands else None
+    def record(s: ScreenSubject, sl: SanctionsList, top: Candidate | None) -> dict:
         potential = bool(top and top.score >= review_floor)
-        rec = {
+        return {
             "subject_name": s.name, "subject_role": s.role, "list_name": sl.name, "list_version": sl.version,
             "match_entity_id": top.entity_id if top else None, "match_name": top.name if top else None,
             "score": top.score if top else 0.0, "features": top.ms.features if top else {},
@@ -332,14 +334,23 @@ def screen_case(intake: dict, edges: list[dict], sl: SanctionsList, review_floor
             "explanation": explain(s.name, top.matched_name, top.ms, sl.name, sl.version, top.via_alias) if top else "No candidate on list.",
             "ownership_pct": stakes.get(s.name, s.pct),
             "program": top.program if top else None,
+            "source_id": getattr(sl, "source_id", sl.source), "version_id": getattr(sl, "version_id", None),
+            "entity_hash": getattr(sl, "entity_hashes", {}).get(top.entity_id) if top else None,
         }
-        if potential and s.role in ("owner", "ultimate_owner"):
-            flagged_pct += stakes.get(s.name, s.pct or 0.0)
-        results.append(rec)
+
+    for s in subjects:
+        best = [(sl, (sl.screen(s.name, s.country) or [None])[0]) for sl in lists]
+        hits = [(sl, c) for sl, c in best if c and c.score >= review_floor]
+        if hits:
+            if s.role in ("owner", "ultimate_owner"):
+                flagged_pct += stakes.get(s.name, s.pct or 0.0)       # each owner counts once, however many lists name them
+        else:
+            hits = [max(best, key=lambda x: x[1].score if x[1] else -1.0)]
+        results += [record(s, sl, c) for sl, c in hits]
     if flagged_pct >= aggregate_threshold:
         results.append({
-            "subject_name": intake["legal_name"], "subject_role": "ownership_aggregate", "list_name": sl.name,
-            "list_version": sl.version, "match_entity_id": None, "match_name": None, "score": 1.0, "features": {"aggregate_pct": flagged_pct},
+            "subject_name": intake["legal_name"], "subject_role": "ownership_aggregate", "list_name": "+".join(x.name for x in lists),
+            "list_version": "+".join(x.version for x in lists), "match_entity_id": None, "match_name": None, "score": 1.0, "features": {"aggregate_pct": flagged_pct},
             "auto_disposition": "POTENTIAL_MATCH",
             "explanation": f"OFAC-style 50 Percent Rule: owners with potential list matches aggregate {flagged_pct:.1f}% >= {aggregate_threshold:.0f}% ownership of the vendor.",
             "ownership_pct": flagged_pct, "program": None})

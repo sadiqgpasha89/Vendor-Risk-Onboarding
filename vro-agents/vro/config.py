@@ -32,6 +32,14 @@ def _f(name: str, default: float) -> float:
         return default
 
 
+PRODUCTION_ENVS = ("prod", "production", "staging")
+LOCAL_ENVS = ("local", "test", "dev", "development")
+
+
+def is_production(app_env: str) -> bool:
+    return app_env in PRODUCTION_ENVS
+
+
 @dataclass
 class Settings:
     app_env: str = field(default_factory=lambda: os.environ.get("APP_ENV", "local"))
@@ -71,6 +79,10 @@ class Settings:
     log_level: str = field(default_factory=lambda: os.environ.get("LOG_LEVEL", "INFO"))
     policy_dir: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_DIR", str(ROOT / "policy")))
     policy_pack: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_PACK", "default"))
+    # Sanctions lists (docs/SANCTIONS.md). Profile "demo" allows the synthetic list and is only the default in local/test environments;
+    # production and staging always use "approved".
+    sanctions_profile: str = field(default_factory=lambda: os.environ.get("VRO_SANCTIONS_PROFILE", ""))
+    sanctions_config: str = field(default_factory=lambda: os.environ.get("VRO_SANCTIONS_CONFIG", ""))
     # LLM gateway. "rules" = offline deterministic provider (no network).
     # Live providers: ollama | google | openai (any OpenAI-compatible server) | anthropic.  See .env.example.
     llm_provider: str = field(default_factory=lambda: os.environ.get("LLM_PROVIDER", "rules"))
@@ -95,6 +107,9 @@ class Settings:
     review_floor: float = field(default_factory=lambda: _f("SCREEN_REVIEW_FLOOR", 0.80))
     max_upload_bytes: int = field(default_factory=lambda: int(_f("MAX_UPLOAD_BYTES", 25_000_000)))
     max_pages: int = field(default_factory=lambda: int(_f("MAX_PAGES", 500)))
+    # per-source identity for list updates: WEBHOOK_SECRET_SANCTIONS_<SOURCE_ID>, e.g. WEBHOOK_SECRET_SANCTIONS_OFAC_SDN
+    sanctions_source_secrets: dict = field(default_factory=lambda: {
+        k[len("WEBHOOK_SECRET_SANCTIONS_"):].lower(): v for k, v in os.environ.items() if k.startswith("WEBHOOK_SECRET_SANCTIONS_") and v})
     webhook_secrets: dict = field(default_factory=lambda: {
         "sanctions-list-updated": os.environ.get("WEBHOOK_SECRET_SANCTIONS", "dev-secret-sanctions"),
         "vendor-portal": os.environ.get("WEBHOOK_SECRET_PORTAL", "dev-secret-portal")})
@@ -102,6 +117,7 @@ class Settings:
     dev_auth: bool = field(default_factory=lambda: os.environ.get("VRO_DEV_AUTH", "1") == "1")
 
     def __post_init__(self) -> None:
+        self.sanctions_profile = self.sanctions_profile or ("demo" if self.app_env in LOCAL_ENVS else "approved")
         defaults = {"ollama": ("llama3.2:3b", "llama3.1:8b", "qwen2.5:14b"),
                     "google": ("gemini-2.0-flash", "gemini-2.0-flash", "gemini-2.5-pro"),
                     "openai": ("gpt-4o-mini", "gpt-4o-mini", "gpt-4o"),

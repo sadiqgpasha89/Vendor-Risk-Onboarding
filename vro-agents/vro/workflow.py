@@ -14,7 +14,8 @@ from .agents import assess as assess_mod
 from .agents import comms, intake as intake_agent, reader, screening_agent, steward, tiering, verifier
 from .agents.services import Services
 from .models import GateDecision, VendorIntake
-from .policy import EMERGENCY_FROM, PolicyError
+from .policy import EMERGENCY_FROM, TRANSITIONS, PolicyError
+from .sanctions import ScreeningBlocked
 from .util import iso, new_id, now, parse_date
 
 
@@ -221,7 +222,11 @@ class Workflow:
         return True
 
     def _st_screening(self, case):
-        screening_agent.run(self.svc, case)
+        try:
+            screening_agent.run(self.svc, case)
+        except ScreeningBlocked as e:
+            self._block_screening(case, e.reasons)
+            return False
         n = screening_agent.unresolved(self.svc, case["case_id"])
         if n > 0:
             self._open_task(case, "G1", {"potential_matches": n})
@@ -235,7 +240,7 @@ class Workflow:
         n = screening_agent.unresolved(self.svc, case["case_id"])
         if n > 0:
             return False
-        if self.store.one("SELECT 1 x FROM screening_results WHERE case_id=? AND human_disposition='CONFIRM_MATCH'", (case["case_id"],)):
+        if screening_agent.confirmed(self.svc, case["case_id"]):
             self._close_task(case["case_id"], "G1", "system")
             self._to(case, "REJECTED", "system:workflow", "sanctions match confirmed by AML")
             return False
@@ -243,6 +248,48 @@ class Workflow:
         self._close_task(case["case_id"], "G1", "system")
         self._to(case, "TIERING", "system:workflow", "all matches dispositioned")
         return True
+
+    # ------------------------------------------------------------------ screening integrity
+    def _block_screening(self, case: dict, reasons: list[str]) -> None:
+        """Make a blocked screening visible: on the case, in the audit log (once per distinct reason set) and as a question for AML."""
+        current = self.case(case["case_id"])
+        if (current.get("context") or {}).get("screening_blocked") != reasons:
+            self._ctx(current, screening_blocked=reasons)
+            self.store.audit(case["tenant_id"], "system:workflow", "system", "SCREENING_BLOCKED", "case", case["case_id"], {"reasons": reasons})
+            self._question(case, "aml", "Sanctions screening is blocked: " + "; ".join(reasons),
+                           "The case cannot be approved until an administrator restores a valid, current list.", True)
+
+    def ensure_current_screening(self, case: dict) -> None:
+        """Precondition of every approval: all required lists healthy, case screened against the versions now in force, nothing open."""
+        cid = case["case_id"]
+        try:
+            self.svc.sanctions.lists()
+            ctx = self.case(cid).get("context") or {}
+            if ctx.get("screening_blocked") or (ctx.get("screening") or {}).get("versions") != self.svc.sanctions.current_versions():
+                self._rescreen(self.case(cid))
+        except ScreeningBlocked as e:
+            self._block_screening(case, e.reasons)
+            raise PolicyError("E_SCREENING_BLOCKED", str(e))
+        if screening_agent.unresolved(self.svc, cid) > 0:
+            raise PolicyError("E_SANCTIONS_UNRESOLVED", "approval is forbidden while a potential sanctions match is unresolved")
+        if screening_agent.confirmed(self.svc, cid):
+            raise PolicyError("E_SANCTIONS_MATCH", "a confirmed sanctions match forbids approval")
+
+    def _rescreen(self, case: dict) -> bool:
+        """Re-screen a case. Past the screening stage, opens a G1 review task when a human decision is (again) needed."""
+        cid = case["case_id"]
+        out = screening_agent.run(self.svc, case)
+        n = screening_agent.unresolved(self.svc, cid)
+        stale = out.get("stale_decisions", [])
+        if (n or stale) and case["state"] not in ("SCREENING", "HUMAN_SCREEN_REVIEW"):
+            provenance = {"reason": "sanctions list update", "potential_matches": n, "list_versions": out.get("versions"), "stale_decisions": stale}
+            self.store.audit(case["tenant_id"], "system:workflow", "system", "SCREENING_REVIEW_REQUIRED", "case", cid, provenance)
+            if n and not self._task(cid, "G1"):
+                self._open_task(case, "G1", provenance)
+            elif not n:
+                self._question(case, "aml", "A sanctions list update invalidated an earlier decision (the entry changed or was delisted).",
+                               f"Review the screening history. Stale decisions: {', '.join(stale)}", False)
+        return n > 0
 
     def _st_tiering(self, case):
         tp = tiering.run(self.svc, case)
@@ -322,6 +369,10 @@ class Workflow:
         handler = {"G0": self._g0, "G2": self._g2, "G3": self._g3, "G4": self._g4}.get(gate)
         if not handler:
             raise PolicyError("E_GATE", f"gate {gate} cannot be decided here (G1 uses decide_screening, GX uses request_emergency)")
+        if gate in ("G3", "G4") and d.decision == "APPROVE":      # G2 confirms a tier; it does not approve the vendor
+            self.policy.check_gate_actor(gate, case["final_tier"] or case["proposed_tier"], actor.role)
+            self.ensure_current_screening(case)
+            case = self.case(case_id)
         handler(case, actor, d)
         return self.advance(case_id)
 
@@ -375,6 +426,7 @@ class Workflow:
             raise PolicyError("E_ROLE", "only analyst/senior_analyst/legal may complete contracting")
         if case["state"] != "CONTRACTING":
             raise PolicyError("E_STATE", "case is not in CONTRACTING")
+        self.ensure_current_screening(case)
         self.store.audit(case["tenant_id"], actor.user_id, "human", "CONTRACTING_COMPLETE", "case", case_id, {"note": note})
         self._to(case, "FINAL_APPROVAL", actor.user_id, note)
         self._open_task(self.case(case_id), "G4", {})
@@ -417,11 +469,23 @@ class Workflow:
             raise NotFound(screening_id)
         if row["human_disposition"]:
             raise PolicyError("E_STATE", "already dispositioned")
+        if row["superseded_at"]:
+            raise PolicyError("E_STATE", "this result was superseded by a newer screening")
         self.store.update("screening_results", "screening_id", screening_id, {"human_disposition": decision, "dispositioned_by": actor.user_id, "rationale": rationale})
         self.store.insert("approvals", {"approval_id": new_id("ap_"), "tenant_id": case["tenant_id"], "case_id": case_id, "gate": "G1",
                                         "approver_id": actor.user_id, "decision": decision, "conditions": [], "rationale": rationale, "decided_at": iso(now())})
         self.store.audit(case["tenant_id"], actor.user_id, "human", f"G1_{decision}", "screening", screening_id,
-                         {"subject": row["subject_name"], "match": row["match_name"], "score": row["score"], "rationale": rationale})
+                         {"subject": row["subject_name"], "match": row["match_name"], "score": row["score"], "rationale": rationale,
+                          "list": row["list_name"], "list_version": row["list_version"]})
+        if case["state"] not in ("SCREENING", "HUMAN_SCREEN_REVIEW"):          # a review raised by a list update on a later-stage case
+            if decision == "CONFIRM_MATCH":
+                self._close_task(case_id, "G1", actor.user_id)
+                self.store.update("vendor", "vendor_id", case["vendor_id"], {"status": "SUSPENDED", "updated_at": iso(now())})
+                self.store.audit(case["tenant_id"], actor.user_id, "human", "VENDOR_SUSPENDED", "case", case_id, {"reason": "confirmed sanctions match"})
+                if "REJECTED" in TRANSITIONS.get(case["state"], set()):
+                    self._to(self.case(case_id), "REJECTED", actor.user_id, "sanctions match confirmed by AML")
+            elif screening_agent.unresolved(self.svc, case_id) == 0:
+                self._close_task(case_id, "G1", actor.user_id)
         return self.advance(case_id)
 
     # Emergency conditional approval (GX): head of TPRM only, sanctions must be resolved, <=30 days.
@@ -433,7 +497,8 @@ class Workflow:
             raise PolicyError("E_EMERGENCY", "case was not raised as an emergency")
         if case["state"] not in EMERGENCY_FROM:
             raise PolicyError("E_EMERGENCY", f"emergency approval is not available in state {case['state']}")
-        self.policy.check_screening_to_tiering(screening_agent.unresolved(self.svc, case_id))
+        self.ensure_current_screening(case)
+        case = self.case(case_id)
         if d.decision != "APPROVE" or not d.expires_at:
             raise PolicyError("E_EMERGENCY", "GX needs decision=APPROVE and expires_at (<=30 days)")
         exp = parse_date(d.expires_at)
@@ -523,14 +588,25 @@ class Workflow:
         return self.advance(case_id)
 
     def rescreen_active(self, tenant_id: str) -> list[str]:
-        """Sanctions list updated (webhook): ST-004 stales prior screening conclusions; open cases are re-screened."""
-        out = []
-        for c in self.store.query("SELECT * FROM cases WHERE tenant_id=? AND state IN ('SCREENING','HUMAN_SCREEN_REVIEW','TIERING','DUE_DILIGENCE','ASSESSMENT','VERIFICATION','HUMAN_REVIEW','CONTRACTING','FINAL_APPROVAL','MONITORING','ONBOARDED')", (tenant_id,)):
-            screening_agent.run(self.svc, c)
-            if screening_agent.unresolved(self.svc, c["case_id"]) > 0 and c["state"] in ("MONITORING", "ONBOARDED"):
-                self._open_task(c, "G1", {"reason": "list update"})
-                out.append(c["case_id"])
-        return out
+        """A list changed (or was restored): re-screen every live case of the tenant. Returns cases that now need a human review."""
+        states = ("SCREENING", "HUMAN_SCREEN_REVIEW", "TIERING", "DUE_DILIGENCE", "ASSESSMENT", "VERIFICATION", "HUMAN_REVIEW", "CONTRACTING",
+                  "FINAL_APPROVAL", "ONBOARDED", "MONITORING", "ON_HOLD")
+        rows = self.store.query(f"SELECT case_id FROM cases WHERE tenant_id=? AND state IN ({','.join('?' * len(states))})", (tenant_id, *states))
+        return [r["case_id"] for r in rows if self._rescreen_one(case_id=r["case_id"])]
+
+    @case_locked
+    def _rescreen_one(self, case_id: str) -> bool:
+        case = self.case(case_id)
+        if case["state"] == "SCREENING":
+            return self.advance(case_id)["state"] == "HUMAN_SCREEN_REVIEW"
+        try:
+            needs = self._rescreen(case)
+        except ScreeningBlocked as e:
+            self._block_screening(case, e.reasons)
+            return False
+        if case["state"] == "HUMAN_SCREEN_REVIEW":
+            self.advance(case_id)
+        return needs
 
     def sweep(self, tenant_id: str) -> dict:
         """Scheduled job: staleness (A11), conditional approval expiry, SLA breaches."""

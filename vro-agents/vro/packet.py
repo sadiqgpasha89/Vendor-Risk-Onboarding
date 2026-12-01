@@ -34,7 +34,7 @@ def build(svc: Services, case_id: str) -> dict:
     findings.sort(key=lambda f: SEV_ORDER.get(f["severity"], 9))
     unverified = [cite(c["claim_id"]) for c in claims.values() if c["status"] != "TRUSTED"]
     screening = st.query("SELECT subject_name, subject_role, match_name, score, auto_disposition, recommendation, human_disposition, dispositioned_by, rationale, list_version "
-                         "FROM screening_results WHERE case_id=? ORDER BY score DESC", (case_id,))
+                         "FROM screening_results WHERE case_id=? AND superseded_at IS NULL ORDER BY score DESC", (case_id,))
     approvals = st.query("SELECT gate, approver_id, decision, rationale, conditions, decided_at FROM approvals WHERE case_id=? ORDER BY decided_at", (case_id,))
     plan = svc.case_plan(case_id)
     have = {d["doc_type"] for d in docs.values()}

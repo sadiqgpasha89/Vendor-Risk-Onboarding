@@ -17,6 +17,12 @@ SP, AN, SR, AML = "dev.u_sp.sponsor", "dev.u_an.analyst", "dev.u_senior.senior_a
 ADMIN1, ADMIN2 = "dev.u_ad1.admin", "dev.u_ad2.admin"
 
 
+def list_update(entities, version="v2", published="2026-10-24T09:00:00+00:00", source="synthetic_demo"):
+    content = json.dumps({"list_name": "SYNTHETIC_SDN", "published_at": published, "entities": entities}).encode()
+    return json.dumps({"source_id": source, "dataset_version": version, "checksum": hashlib.sha256(content).hexdigest(),
+                       "content_base64": base64.b64encode(content).decode()}).encode()
+
+
 class ApiBase(Base):
     def setUp(self):
         super().setUp()
@@ -113,7 +119,7 @@ class Webhooks(ApiBase):
         return {"x-timestamp": ts, "x-nonce": nonce, "x-signature": sig}
 
     def test_signature_and_replay(self):
-        body = json.dumps({"list_name": "SYNTHETIC_SDN", "entities": [{"entity_id": "Z1", "name": "Zork Holdings", "aliases": [], "country": "RU"}]}).encode()
+        body = list_update([{"entity_id": "Z1", "name": "Zork Holdings", "aliases": [], "country": "RU"}])
         ok = self.c.post("/v1/webhooks/sanctions-list-updated", data=body, headers=self.sign("sanctions-list-updated", body))
         self.assertEqual(ok.status_code, 200, ok.text)
         replay = self.c.post("/v1/webhooks/sanctions-list-updated", data=body, headers=self.sign("sanctions-list-updated", body))
@@ -127,7 +133,7 @@ class Webhooks(ApiBase):
         r = drive(self.svc, self.svc and __import__("vro.workflow", fromlist=["Workflow"]).Workflow(self.svc), "clean_t2")
         self.assertEqual(r["state"], "MONITORING")
         ent = [{"entity_id": "Z1", "name": "Lumenta Analytics GmbH", "aliases": [], "country": "DE"}]
-        body = json.dumps({"list_name": "SYNTHETIC_SDN", "entities": ent}).encode()
+        body = list_update(ent)
         out = self.c.post("/v1/webhooks/sanctions-list-updated", data=body, headers=self.sign("sanctions-list-updated", body, "n9"))
         self.assertEqual(out.status_code, 200, out.text)
         self.assertEqual(len(out.json()["cases_needing_review"]), 1)

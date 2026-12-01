@@ -284,6 +284,10 @@ class PgStore:
                      "ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at",
                      (name, value, by, iso(now())))
 
+    def tenant_ids(self) -> list[str]:
+        sql = "SELECT vro_list_tenants() AS tenant_id" if self.rls else "SELECT tenant_id FROM tenant ORDER BY tenant_id"
+        return [r["tenant_id"] for r in self.query(sql)]
+
     def ensure_tenant(self, tenant_id: str, name: str, pack: str = "default") -> None:
         with self.tenant_scope(tenant_id):
             if not self.get("tenant", "tenant_id", tenant_id):

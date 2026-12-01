@@ -156,8 +156,12 @@ function nextStepPanel(v, reload) {
       h("table", {}, h("tbody", {}, cands.map((x) => h("tr", {}, h("td", {}, x.legal_name), h("td", { class: "small" }, "match probability " + x.p), h("td", {}, btn("Same vendor: link", "primary", () => act(() => api("POST", `/v1/cases/${cid}/gates/G0`, { decision: "CONFIRM", subject: x.vendor_id, rationale: "confirmed same legal entity" }), "Linked"), !canDecide(v, "G0"))))))),
       h("div", { class: "row", style: "margin-top:8px" }, btn("Different vendor: continue as new", "", () => act(() => api("POST", `/v1/cases/${cid}/gates/G0`, { decision: "REJECT", rationale: "not the same legal entity" }), "Continuing as new vendor"), !canDecide(v, "G0"))), roleNote("G0"));
   }
-  if (st === "HUMAN_SCREEN_REVIEW") {
-    const open = v.screening.filter((s) => s.auto_disposition === "POTENTIAL_MATCH" && !s.human_disposition);
+  const blocked = (v.case.context && v.case.context.screening_blocked) || null;
+  if (blocked && st === "SCREENING") {
+    return box("Screening is blocked", h("div", { class: "danger-box" }, blocked.join("; ")), h("p", { class: "small" }, "An administrator must restore a valid, current sanctions list. Nothing can be approved until then."));
+  }
+  const open = v.screening.filter((s) => s.auto_disposition === "POTENTIAL_MATCH" && !s.human_disposition);
+  if (st === "HUMAN_SCREEN_REVIEW" || (open.length && st !== "SCREENING" && st !== "REJECTED")) {
     return box(`G1: Sanctions review (${open.length} open)`, h("p", { class: "small muted" }, "Only an AML officer can clear or confirm a match. The system recommendation is shown for triage only and never clears anything."),
       open.map((s) => h("div", { class: "finding" }, h("div", {}, h("b", {}, s.subject_name), " ", badge(s.subject_role), " vs ", h("b", {}, s.match_name || "(ownership aggregate)"), " score ", (s.score || 0).toFixed(2)),
         h("div", { class: "small" }, "Recommendation (advisory): ", badge(s.recommendation || "NEEDS_HUMAN")), h("p", { class: "small" }, s.explanation),

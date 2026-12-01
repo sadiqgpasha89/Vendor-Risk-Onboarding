@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
-from ..config import ROOT, Settings
+from ..config import Settings
 from ..ledger import Ledger
 from ..llm_gateway import Gateway
 from ..policy import PolicyEngine
 from ..retrieval import RetrievalIndex
 from ..scoring import ScoringEngine
-from ..screening import SanctionsList
+from ..sanctions import SanctionsRegistry
 from ..embeddings import make_embedder
 from ..store import Store, make_store
 from ..tools import Tool, ToolContext, ToolRegistry
@@ -36,7 +35,7 @@ ALLOWED_TOOLS: dict[str, frozenset] = {
 
 class Services:
     def __init__(self, settings: Settings | None = None, store: Store | None = None, gateway: Gateway | None = None,
-                 sanctions: SanctionsList | None = None):
+                 sanctions: SanctionsRegistry | None = None):
         self.settings = settings or Settings()
         self.store = store or make_store(self.settings)
         self.policy = PolicyEngine(self.settings.policy_dir, self.settings.policy_pack)
@@ -44,13 +43,9 @@ class Services:
         self.ledger = Ledger(self.store, self.policy)
         self.retrieval = RetrievalIndex(self.store, make_embedder(self.settings))
         self.gateway = gateway or Gateway(self.settings, self.store)
-        self.sanctions = sanctions or self._default_list()
+        self.sanctions = sanctions or SanctionsRegistry(self.store, self.settings)
         self.tools = ToolRegistry(self.store)
         self._register_tools()
-
-    def _default_list(self) -> SanctionsList:
-        p = Path(ROOT / "data" / "synth" / "sanctions_list.json")
-        return SanctionsList.load(str(p)) if p.exists() else SanctionsList("SYNTHETIC_SDN", [])
 
     def reload_policy(self, pack: str | None = None) -> None:
         self.policy.reload(pack)
@@ -67,7 +62,7 @@ class Services:
                description="Claim ledger; stale claims excluded unless include_stale=True"))
         R(Tool("get_doc_inventory", lambda c: self.doc_inventory(c.tenant_id, c.vendor_id)))
         R(Tool("get_policy_plan", lambda c: self.case_plan(c.case_id)))
-        R(Tool("get_screening_results", lambda c: self.store.query("SELECT * FROM screening_results WHERE tenant_id=? AND case_id=?", (c.tenant_id, c.case_id))))
+        R(Tool("get_screening_results", lambda c: self.store.query("SELECT * FROM screening_results WHERE tenant_id=? AND case_id=? AND superseded_at IS NULL", (c.tenant_id, c.case_id))))
         R(Tool("get_doc_chunk", lambda c, chunk_id: self.retrieval.get_chunk(c.tenant_id, c.vendor_id, chunk_id)))
         R(Tool("get_portfolio_view", lambda c: self.portfolio_intakes(c.tenant_id, c.case_id)))
         R(Tool("verify_claim", lambda c, claim_id: self.ledger.verify_claim(c.tenant_id, claim_id), writes=True,

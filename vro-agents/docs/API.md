@@ -30,6 +30,8 @@ defined in `policy/packs/default/gates.yaml`.
 | GET | `/v1/audit/export` | `audit_export` | Tenant audit export with chain verification |
 | GET | `/v1/vendors/{vid}/timeline` | authenticated | Vendor history |
 | GET | `/v1/kpis` | authenticated | Tenant KPIs |
+| GET | `/v1/admin/sanctions` | `admin` | Screening health, active list versions and history |
+| POST | `/v1/admin/sanctions/{vid}/{action}` | `admin` | `activate` (rollback or accept a held version) or `resolve` (a failed refresh), with `rationale` |
 | GET | `/v1/admin/status` | `admin` | Switches, policy, audit chain |
 | POST | `/v1/admin/kill-switch` | `kill_switch` | Stop all agents or one |
 | POST | `/v1/admin/policy/requests` | `policy_activate` | Request a policy pack activation |
@@ -40,4 +42,4 @@ defined in `policy/packs/default/gates.yaml`.
 | GET | `/v1/jobs/{jid}` | authenticated | Async job status |
 | GET | `/v1/dev/scenarios` | dev auth only | List synthetic scenarios |
 | POST | `/v1/dev/scenarios/{key}/load` | dev auth only | Load one as a case |
-| POST | `/v1/webhooks/{source}` | HMAC signature | `sanctions-list-updated`, `vendor-portal` |
+| POST | `/v1/webhooks/{source}` | HMAC signature | `sanctions-list-updated` (see SANCTIONS.md), `vendor-portal` |
