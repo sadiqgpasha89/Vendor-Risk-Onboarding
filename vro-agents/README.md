@@ -29,9 +29,9 @@ CLI: `python -m vro.cli {new-case,upload,show,list,decide,packet,verify-audit,sw
 `vro/` core (policy, scoring, screening, docproc, retrieval, ledger, gateway, workflow, api, cli) - `vro/agents/` agents - `policy/packs/` policy-as-data - `ui/` SPA - `tools/synth` generator - `evals/` harness + thresholds - `contracts/` JSON Schemas (`make contracts`) - `docs/adr/` decisions.
 
 ## Before production
-Port to Postgres/pgvector, Temporal, MCP; add OIDC, rate limiting, PDF/OCR ingestion; plug a real LLM provider and re-run the evals; have compliance verify every regulatory reference and the risk owner sign off scoring thresholds (ADR-0006).
+Run on PostgreSQL with row-level security (required, `docs/POSTGRES.md`); connect and test a real identity provider and malware scanner; import official sanctions files (`docs/SANCTIONS.md`); release any real model through the evaluation gate (`docs/LLM_RELEASES.md`); complete policy provenance and sign-off (`docs/POLICY_GOVERNANCE.md`); have compliance verify every regulatory reference and the risk owner sign off scoring thresholds (ADR-0006). Temporal and MCP are not built.
 
 
-## Second pass: live LLM, Postgres, PDF/OCR, production hardening
+## Further documentation
 Start with `docs/LIVE_LLM.md` (Ollama or Google key via `.env`, then `python -m evals.live`), `docs/POSTGRES.md`, `docs/SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/RUNBOOK.md`, `docs/ARCHITECTURE.md`. CI: `.github/workflows/ci.yml` at the repository root. Infra: `Dockerfile`, the root `docker-compose.yml`, `infra/k8s` (unapplied example). HTTP routes: `docs/API.md`.
 PDF ingestion needs `pip install -e ".[dev]"` (or `[prod]`) plus system `tesseract-ocr` and `poppler-utils` for OCR. See `docs/BUILD_LOG.md` for exactly what was and was not verified.

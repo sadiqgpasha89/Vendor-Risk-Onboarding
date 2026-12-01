@@ -1,6 +1,8 @@
 # Runbook
 
-Untested in a live environment; commands assume the Kubernetes manifests in `infra/k8s`. Adapt names.
+These procedures have not been rehearsed in a deployment. CI runs the Docker Compose stack (API, worker, PostgreSQL, Redis) end to end, but the
+Kubernetes manifests in `infra/k8s`, which this runbook assumes, have never been applied to a cluster. Adapt names. Backup and restore are
+untested; see [BUILD_LOG.md](BUILD_LOG.md).
 
 ## Endpoints
 `/healthz` liveness · `/readyz` readiness (DB, providers, kill switch; cheap) · `/metrics` Prometheus text (cluster-internal only) · `POST /v1/admin/audit/verify` full chain scan · `POST /v1/admin/sweep` SLA/orphan sweep (also run by CronJob) · `POST /v1/admin/kill-switch`.

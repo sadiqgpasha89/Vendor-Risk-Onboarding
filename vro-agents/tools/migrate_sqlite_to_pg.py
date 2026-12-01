@@ -1,4 +1,5 @@
-"""Copy a SQLite VRO database into Postgres, then verify the audit chain. NOT run against a live Postgres by the authors.
+"""Copy a SQLite VRO database into Postgres, then verify the audit chain. NO AUTOMATED TEST covers this tool: rehearse on a throw-away
+database and check the result before relying on it.
 
     python -m tools.migrate_sqlite_to_pg --sqlite data/vro.db --dsn postgresql://admin@host/vro [--embed-dim 512] [--dry-run]
 

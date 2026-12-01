@@ -1,4 +1,4 @@
-"""Minimal synchronous ASGI test client (httpx/TestClient are unavailable in this environment)."""
+"""Minimal synchronous ASGI test client, so the tests do not need httpx or Starlette's TestClient."""
 from __future__ import annotations
 
 import asyncio

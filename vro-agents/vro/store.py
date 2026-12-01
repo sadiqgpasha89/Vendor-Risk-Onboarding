@@ -1,4 +1,4 @@
-"""SQLite persistence (stand-in for Postgres, plan §3.7) + append-only hash-chained audit log.
+"""SQLite persistence for local development and tests (production requires PostgreSQL, see store_pg.py) + append-only hash-chained audit log.
 
 Every query that touches tenant data takes tenant_id (application-level equivalent of row-level security).
 The audit table rejects UPDATE/DELETE via triggers; `verify_audit_chain` detects tampering.

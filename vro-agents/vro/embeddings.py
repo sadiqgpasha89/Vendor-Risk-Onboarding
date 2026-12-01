@@ -5,9 +5,9 @@
     EMBED_PROVIDER=openai  EMBED_MODEL=text-embedding-3-small VRO_EMBED_DIM=1536
 
 VRO_EMBED_DIM must equal the model's output size; it also sizes the pgvector column. Changing model or dimension means re-indexing every
-document (chunks store vectors from one model only). NOT RUN against a real service in the authoring environment; request shapes follow the
-vendors' public REST docs and are unit tested with a mocked transport. Embeddings of vendor text go to the provider you configure: choose
-a local provider (ollama) if that text may not leave your network.
+document (chunks store vectors from one model only). NEVER RUN against a real service, and no automated test covers these providers; request
+shapes follow the vendors' public REST docs. Embeddings of vendor text go to the provider you configure: choose a local provider (ollama) if
+that text may not leave your network.
 """
 from __future__ import annotations
 

@@ -4,8 +4,8 @@
     export VRO_DATABASE_URL=postgresql://vro_app:...@host:5432/vro
     python -m vro.cli serve                                         # migrations run on start (idempotent)
 
-NOT RUN in the authoring environment (no Postgres, no psycopg). Pure-Python parts (SQL translation, DDL rendering, vector literal) are unit
-tested; the database behaviour is covered by tests/test_store_pg.py, which runs when VRO_TEST_DATABASE_URL is set. Read docs/POSTGRES.md.
+CI runs the database tests against PostgreSQL with pgvector (tests/test_store_pg.py, test_pg_rls.py, test_queue_pg.py). They need
+VRO_TEST_DATABASE_URL and are skipped without it. Not yet run in a production deployment. Read docs/POSTGRES.md.
 
 Design notes
  * Same SQL as the SQLite store: `?` placeholders and LIKE are translated; `rowid` exists as an identity column on `assessments`.
