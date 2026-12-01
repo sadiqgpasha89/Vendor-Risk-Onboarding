@@ -79,7 +79,22 @@ CREATE TABLE IF NOT EXISTS gate_tasks(task_id TEXT PRIMARY KEY, tenant_id TEXT, 
   role_required TEXT, created_at TEXT, due_at TEXT, payload TEXT);
 CREATE TABLE IF NOT EXISTS agent_runs(run_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, agent TEXT, model TEXT,
   prompt_version TEXT, status TEXT, idempotency_key TEXT UNIQUE, input_hash TEXT, output TEXT, tokens_in INTEGER,
-  tokens_out INTEGER, cost_usd REAL, latency_ms INTEGER, trace_id TEXT, started_at TEXT);
+  tokens_out INTEGER, cost_usd REAL, latency_ms INTEGER, trace_id TEXT, started_at TEXT, provider TEXT, degraded INTEGER, fallback INTEGER,
+  release_id TEXT);
+CREATE TABLE IF NOT EXISTS llm_budgets(scope_key TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, limit_usd REAL, spent_usd REAL NOT NULL,
+  reserved_usd REAL NOT NULL, alerted INTEGER, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS llm_calls(call_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, case_id TEXT, run_id TEXT, agent TEXT, task TEXT, provider TEXT,
+  model TEXT, model_config TEXT, prompt_version TEXT, release_id TEXT, status TEXT, degraded INTEGER, fallback INTEGER, reason TEXT, tokens_in INTEGER,
+  tokens_out INTEGER, cost_usd REAL, latency_ms INTEGER, created_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_llm_calls_case ON llm_calls(tenant_id, case_id);
+CREATE TABLE IF NOT EXISTS llm_releases(report_id TEXT PRIMARY KEY, release_id TEXT NOT NULL, report TEXT, report_sha256 TEXT, submitted_by TEXT,
+  submitted_at TEXT);
+CREATE TABLE IF NOT EXISTS llm_release_reviews(review_id TEXT PRIMARY KEY, report_id TEXT NOT NULL, release_id TEXT NOT NULL, reviewer TEXT,
+  decision TEXT, rationale TEXT, reviewed_at TEXT, seq INTEGER);
+CREATE TRIGGER IF NOT EXISTS llm_releases_no_update BEFORE UPDATE ON llm_releases BEGIN SELECT RAISE(ABORT,'llm_releases is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS llm_releases_no_delete BEFORE DELETE ON llm_releases BEGIN SELECT RAISE(ABORT,'llm_releases is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS llm_reviews_no_update BEFORE UPDATE ON llm_release_reviews BEGIN SELECT RAISE(ABORT,'llm_release_reviews is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS llm_reviews_no_delete BEFORE DELETE ON llm_release_reviews BEGIN SELECT RAISE(ABORT,'llm_release_reviews is append-only'); END;
 CREATE TABLE IF NOT EXISTS tool_calls(call_id TEXT PRIMARY KEY, run_id TEXT, tool TEXT, args_redacted TEXT, result_hash TEXT,
   status TEXT, latency_ms INTEGER, started_at TEXT);
 CREATE TABLE IF NOT EXISTS audit_events(seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, tenant_id TEXT, actor TEXT,
@@ -114,7 +129,7 @@ CREATE INDEX IF NOT EXISTS ix_jobs_case ON jobs(case_id, status);
 
 JSON_COLS = {"trade_names", "intake", "jurisdictions", "context", "injection_flags", "object", "features",
              "inherent", "control_effectiveness", "residual", "overrides", "claim_ids", "regulation_refs",
-             "options", "payload", "output", "result", "parse_meta", "args_redacted", "conditions", "meta", "response", "role_required", "stale_changes", "entities", "parser_result", "snapshot", "assumptions"}
+             "options", "payload", "output", "result", "parse_meta", "args_redacted", "conditions", "meta", "response", "role_required", "stale_changes", "entities", "parser_result", "snapshot", "assumptions", "model_config", "report"}
 
 
 def _enc(k: str, v: Any):
@@ -179,7 +194,7 @@ class Store:
 
     def _add_missing_columns(self) -> None:
         """Forward-only column additions for databases created by an older build (CREATE TABLE IF NOT EXISTS never alters a table)."""
-        added = {"assessments": ("policy_version TEXT", "assumptions TEXT"), "approvals": ("policy_version TEXT",),
+        added = {"agent_runs": ("provider TEXT", "degraded INTEGER", "fallback INTEGER", "release_id TEXT"), "assessments": ("policy_version TEXT", "assumptions TEXT"), "approvals": ("policy_version TEXT",),
                  "policy_activations": ("version TEXT", "effective_from TEXT", "kind TEXT"), "documents": ("ocr_quality TEXT", "parse_meta TEXT", "storage_key TEXT", "status_reason TEXT", "processed_at TEXT", "requested_type TEXT"), "screening_results": ("superseded_at TEXT", "stale_reason TEXT"),
                  "jobs": ("dedup_key TEXT", "payload TEXT", "attempts INTEGER NOT NULL DEFAULT 0", "max_attempts INTEGER NOT NULL DEFAULT 5",
                           "rerun INTEGER NOT NULL DEFAULT 0", "run_after TEXT", "lease_owner TEXT", "lease_expires TEXT", "heartbeat_at TEXT")}

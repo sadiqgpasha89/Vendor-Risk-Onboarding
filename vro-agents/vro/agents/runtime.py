@@ -5,7 +5,7 @@ import json
 import time
 from typing import Any, Callable
 
-from ..llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
+from ..llm_gateway import RUN, BudgetExceeded, GatewayError, KillSwitchActive
 from ..models import AgentResult
 from ..util import canonical_json, iso, new_id, now, sha256_text
 from ..validators import validate_result
@@ -32,6 +32,8 @@ def run_agent(svc: Services, case: dict, agent: str, input_obj: Any, fn: Callabl
     svc.store.insert("agent_runs", {"run_id": run_id, "tenant_id": case["tenant_id"], "case_id": case["case_id"], "agent": agent,
                                     "model": svc.gateway.model_for("mid"), "prompt_version": PROMPT_VERSION, "status": "RUNNING",
                                     "idempotency_key": key, "input_hash": in_hash, "trace_id": trace_id, "started_at": iso(now())})
+    run = {"run_id": run_id, "calls": []}
+    token = RUN.set(run)
     try:
         out = fn(run_id)
         status = "OK"
@@ -44,10 +46,17 @@ def run_agent(svc: Services, case: dict, agent: str, input_obj: Any, fn: Callabl
                                                           "latency_ms": int((time.time() - t0) * 1000)})
         svc.store.audit(case["tenant_id"], agent, "agent", "AGENT_ERROR", "case", case["case_id"], {"error": f"{type(e).__name__}: {e}"[:300]})
         raise
+    finally:
+        RUN.reset(token)
+    calls = run["calls"]
+    usage = {"tokens_in": sum(c["tokens_in"] for c in calls), "tokens_out": sum(c["tokens_out"] for c in calls),
+             "cost_usd": sum(c["cost_usd"] for c in calls), "degraded": int(any(c["degraded"] for c in calls)),
+             "fallback": int(any(c["fallback"] for c in calls)), "provider": ",".join(sorted({c["provider"] for c in calls})) or "deterministic",
+             "release_id": calls[-1]["release_id"] if calls else None, **({"model": calls[-1]["model"]} if calls else {})}
     with svc.store.tx():          # the run is recorded as done together with its audit event and completion marker, or not at all
         if on_success:
             on_success()
-        svc.store.update("agent_runs", "run_id", run_id, {"status": status, "output": out, "latency_ms": int((time.time() - t0) * 1000)})
+        svc.store.update("agent_runs", "run_id", run_id, {"status": status, "output": out, "latency_ms": int((time.time() - t0) * 1000), **usage})
         svc.store.audit(case["tenant_id"], agent, "agent", "AGENT_RUN", "case", case["case_id"], {"run_id": run_id, "status": status})
     return out
 

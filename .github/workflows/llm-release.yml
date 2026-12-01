@@ -1,0 +1,52 @@
+# Credential-gated live evaluation of one model release. Create the "llm-release" environment with required reviewers and the secret
+# LLM_API_KEY. Nothing here approves a release: submit the report and have a second person review it (vro-agents/docs/LLM_RELEASES.md).
+name: llm-release
+on:
+  workflow_dispatch:
+    inputs:
+      provider: {description: "anthropic | openai | google", required: true, type: choice, options: [anthropic, openai, google]}
+      model_small: {description: "model id (small tier)", required: true}
+      model_mid: {description: "model id (mid tier)", required: true}
+      model_large: {description: "model id (large tier)", required: true}
+      price_in: {description: "USD per 1M input tokens", required: true}
+      price_out: {description: "USD per 1M output tokens", required: true}
+permissions: {contents: read}
+jobs:
+  live-evaluation:
+    runs-on: ubuntu-latest
+    environment: llm-release
+    timeout-minutes: 120
+    defaults: {run: {working-directory: vro-agents}}
+    env:                          # inputs reach the shell only through the environment
+      LLM_PROVIDER: ${{ inputs.provider }}
+      LLM_MODEL_SMALL: ${{ inputs.model_small }}
+      LLM_MODEL_MID: ${{ inputs.model_mid }}
+      LLM_MODEL_LARGE: ${{ inputs.model_large }}
+      LLM_PRICE_IN_PER_M: ${{ inputs.price_in }}
+      LLM_PRICE_OUT_PER_M: ${{ inputs.price_out }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev,prod]"
+      - run: make synth
+      - name: Require the credential
+        env: {LLM_API_KEY: "${{ secrets.LLM_API_KEY }}"}
+        run: test -n "$LLM_API_KEY" || { echo "secret LLM_API_KEY is not set in the llm-release environment"; exit 1; }
+      - name: Live evaluation with the real provider (synthetic data only)
+        env: {LLM_API_KEY: "${{ secrets.LLM_API_KEY }}"}
+        run: python -m evals.live --yes --mode record --cassette evals/release_cassette.jsonl --out evals/live_report.json
+      - name: Replay the recording without the provider
+        if: always()
+        run: |
+          test -f evals/release_cassette.jsonl
+          python -m evals.live --yes --mode replay --cassette evals/release_cassette.jsonl --out evals/replay_report.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: llm-release-${{ inputs.provider }}
+          path: |
+            vro-agents/evals/live_report.json
+            vro-agents/evals/replay_report.json
+            vro-agents/evals/release_cassette.jsonl
+          if-no-files-found: warn

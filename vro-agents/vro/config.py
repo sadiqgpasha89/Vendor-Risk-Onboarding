@@ -120,6 +120,11 @@ class Settings:
     llm_breaker_threshold: int = field(default_factory=lambda: int(_f("LLM_BREAKER_THRESHOLD", 5)))
     llm_breaker_reset_s: float = field(default_factory=lambda: _f("LLM_BREAKER_RESET_S", 30))
     llm_allow_fallback: bool = field(default_factory=lambda: os.environ.get("LLM_ALLOW_FALLBACK", "0") == "1")
+    # monthly spend ceiling per tenant across all cases; 0 = no tenant ceiling
+    budget_usd_tenant_month: float = field(default_factory=lambda: _f("BUDGET_USD_TENANT_MONTHLY", 0))
+    # "enforced" (always in prod): a live model is used only if its exact release was reviewed and approved, with no rules fallback for
+    # extraction or verification
+    llm_governance: str = field(default_factory=lambda: os.environ.get("VRO_LLM_GOVERNANCE", ""))
     budget_usd: dict = field(default_factory=lambda: {
         1: _f("BUDGET_USD_T1", 60), 2: _f("BUDGET_USD_T2", 30), 3: _f("BUDGET_USD_T3", 10), 4: _f("BUDGET_USD_T4", 3)})
     review_floor: float = field(default_factory=lambda: _f("SCREEN_REVIEW_FLOOR", 0.80))
@@ -143,6 +148,9 @@ class Settings:
             self.job_mode = "queue"
             self.policy_governance = "enforced"
         self.policy_governance = self.policy_governance or "demo"
+        if self.app_env in ("prod", "production"):
+            self.llm_governance = "enforced"
+        self.llm_governance = self.llm_governance or "demo"
         self.job_mode = self.job_mode or "inline"
         if self.job_mode not in ("inline", "queue"):
             raise ValueError(f"VRO_JOB_MODE must be inline or queue, not {self.job_mode!r}")

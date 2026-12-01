@@ -8,6 +8,7 @@ Providers:
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import random
 import re
@@ -19,8 +20,10 @@ from typing import Any, Callable, Protocol
 from pydantic import BaseModel, ValidationError
 
 from .config import Settings
+from .llm_budget import BudgetExceededError, BudgetLedger
+from .llm_release import Releases, descriptor, release_id
 from .store import Store
-from .util import canonical_json, sha256_text
+from .util import canonical_json, iso, new_id, now, sha256_text
 
 
 class GatewayError(Exception):
@@ -64,6 +67,23 @@ class LLMResponse:
     model: str = ""
     provider: str = ""
     cached: bool = False
+    degraded: str = ""                # why the model's output was replaced by deterministic text
+    fallback: str = ""                # why a backup provider answered instead of the configured one
+
+
+class ModelNotApproved(GatewayError):
+    pass
+
+
+REQUIRED_LIVE_TASKS = ("reader.extract", "verifier.verify")   # under enforced governance these never fall back to the rules baseline
+_METER: contextvars.ContextVar = contextvars.ContextVar("vro_llm_meter", default=None)
+RUN: contextvars.ContextVar = contextvars.ContextVar("vro_llm_run", default=None)     # {"run_id", "calls": []} while an agent runs
+
+
+def metered(call: Callable, prompt_bytes: int, max_tokens: int):
+    """Providers wrap every billable request in this, so budget is reserved before it is sent."""
+    meter = _METER.get()
+    return call() if meter is None else meter(call, prompt_bytes, max_tokens)
 
 
 class Provider(Protocol):
@@ -169,23 +189,6 @@ class CircuitBreaker:
             self.opened_at = self.clock()
 
 
-# ------------------------------------------------------------------------------- budget
-class Budget:
-    def __init__(self, limit_usd: float, alert_cb: Callable[[float, float], None] | None = None):
-        self.limit, self.spent, self.alerted, self.cb = limit_usd, 0.0, False, alert_cb
-
-    def check(self) -> None:
-        if self.spent >= self.limit:
-            raise BudgetExceeded(f"case budget ${self.limit:.2f} exhausted (spent ${self.spent:.4f})")
-
-    def charge(self, cost: float) -> None:
-        self.spent += cost
-        if not self.alerted and self.limit > 0 and self.spent >= 0.8 * self.limit:
-            self.alerted = True
-            if self.cb:
-                self.cb(self.spent, self.limit)
-
-
 # ------------------------------------------------------------------------------- gateway
 class Gateway:
     def __init__(self, settings: Settings, store: Store | None = None, providers: list[Provider] | None = None,
@@ -203,7 +206,8 @@ class Gateway:
             for line in self.cassette_path.read_text().splitlines():
                 d = json.loads(line)
                 self._cassette[d["key"]] = d
-        self.budgets: dict[str, Budget] = {}
+        self.budgets = BudgetLedger(store) if store else None
+        self.releases = Releases(store) if store else None
         self.stats = {"calls": 0, "retries": 0, "fallbacks": 0, "cache_hits": 0, "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "latency_s": 0.0,
                       "by_provider": {}, "by_task": {}}
 
@@ -222,14 +226,48 @@ class Gateway:
     def model_for(self, tier: str) -> str:
         return {"small": self.s.llm_model_small, "mid": self.s.llm_model_mid, "large": self.s.llm_model_large}[tier]
 
-    def budget_for(self, case_id: str, tier: int | None = None) -> Budget:
-        if case_id not in self.budgets:
-            limit = self.s.budget_usd.get(tier or 2, self.s.budget_usd[2])
-            def alert(spent, lim, cid=case_id):
-                if self.store:
-                    self.store.audit(None, "gateway", "system", "budget_alert_80pct", "case", cid, {"spent": spent, "limit": lim})
-            self.budgets[case_id] = Budget(limit, alert)
-        return self.budgets[case_id]
+    # -- budgets ------------------------------------------------------------------------------------------
+    def scopes(self, req: LLMRequest) -> tuple[str, list[tuple[str, float]]]:
+        """(tenant, [(budget scope, limit)]) this request spends from."""
+        case = self.store.one("SELECT tenant_id, final_tier, proposed_tier FROM cases WHERE case_id=?", (req.case_id,)) if req.case_id else None
+        tenant = (case or {}).get("tenant_id") or req.tenant_id or "_platform"
+        out = []
+        if req.case_id:
+            tier = (case or {}).get("final_tier") or (case or {}).get("proposed_tier") or 2
+            out.append((f"case:{tenant}:{req.case_id}", float(self.s.budget_usd.get(tier, self.s.budget_usd[2]))))
+        if self.s.budget_usd_tenant_month > 0 and tenant != "_platform":
+            out.append((f"tenant:{tenant}:{now():%Y-%m}", float(self.s.budget_usd_tenant_month)))
+        return tenant, out
+
+    def _cost(self, tokens_in: int, tokens_out: int) -> float:
+        return (tokens_in * self.s.llm_price_in_per_m + tokens_out * self.s.llm_price_out_per_m) / 1e6
+
+    def _meter(self, tenant: str, scopes: list, spent: list):
+        def meter(call, prompt_bytes: int, max_tokens: int):
+            estimate = self._cost(prompt_bytes + 200, max_tokens)          # a token is at least one byte: an upper bound
+            if not scopes or estimate <= 0:
+                return call()
+            self.budgets.reserve(tenant, scopes, estimate)
+            try:
+                r = call()
+            except BaseException:
+                cost = self._cost(prompt_bytes, 0)                         # a failed request may still have been billed for its input
+                self.budgets.settle(tenant, scopes, estimate, cost)
+                spent.append(cost)
+                raise
+            cost = self._cost(r.tokens_in, r.tokens_out)
+            self.budgets.settle(tenant, scopes, estimate, cost)
+            spent.append(cost)
+            return r
+        return meter
+
+    # -- release gate --------------------------------------------------------------------------------------
+    def release_problems(self) -> list[str]:
+        if self.s.llm_governance != "enforced" or self.s.llm_provider.lower() == "rules":
+            return []
+        rid = release_id(descriptor(self.s))
+        return [] if self.releases and self.releases.approved(rid) else [
+            f"model release {rid} ({self.s.llm_provider}) has no approved live evaluation review"]
 
     def _key(self, req: LLMRequest, model: str) -> str:
         return sha256_text(canonical_json([req.task, model, req.system, req.user, req.schema, req.context, req.temperature]))
@@ -241,9 +279,27 @@ class Gateway:
             if req.agent and self.store.flag(f"kill:{req.agent}") == "1":
                 raise KillSwitchActive(f"agent {req.agent} is disabled")
         model = self.model_for(req.tier)
-        budget = self.budget_for(req.case_id) if req.case_id else None
-        if budget:
-            budget.check()
+        tenant, scopes = self.scopes(req) if self.store else ("", [])
+        started = time.perf_counter()
+        if problems := self.release_problems():
+            self._log(req, tenant, model, "BLOCKED", started, reason=problems[0])
+            raise ModelNotApproved(problems[0])
+        try:
+            if scopes:
+                self.budgets.check(scopes)
+            resp = self._complete(req, model, tenant, scopes)
+        except BudgetExceededError as e:
+            self._log(req, tenant, model, "BUDGET", started, reason=str(e))
+            raise BudgetExceeded(str(e)) from e
+        except GatewayError as e:
+            self._log(req, tenant, model, "ERROR", started, reason=str(e))
+            raise
+        if not resp.cached:
+            status = "FALLBACK" if resp.fallback else "DEGRADED" if resp.degraded else "OK"
+            self._log(req, tenant, model, status, started, resp=resp, reason=resp.fallback or resp.degraded)
+        return resp
+
+    def _complete(self, req: LLMRequest, model: str, tenant: str, scopes: list) -> LLMResponse:
         # redaction before anything leaves the process or is logged (GR-010)
         safe = LLMRequest(**{**req.__dict__, "system": redact(req.system), "user": redact(req.user)})
         key = self._key(safe, model)
@@ -255,26 +311,36 @@ class Gateway:
                 raise GatewayError(f"cassette miss for task {req.task} (run with cassette_mode=record to refresh)")
             d = self._cassette[key]
             return LLMResponse(text=d["text"], data=d.get("data"), model=d.get("model", ""), provider="cassette", cached=True)
+        providers = self.providers
+        if self.s.llm_governance == "enforced" and req.task in REQUIRED_LIVE_TASKS:
+            providers = providers[:1]
         last: Exception | None = None
-        for pi, prov in enumerate(self.providers):
+        for pi, prov in enumerate(providers):
             br = self.breakers[pi]
             if not br.allow():
                 last = GatewayError(f"circuit open for provider {getattr(prov, 'name', pi)}")
-                if pi + 1 < len(self.providers):
+                if pi + 1 < len(providers):
                     self.stats["fallbacks"] += 1
                 continue
             for attempt in range(4):
+                spent: list[float] = []
+                token = _METER.set(self._meter(tenant, scopes, spent) if self.store else None)
                 try:
                     self.stats["calls"] += 1
                     t0 = time.perf_counter()
                     resp = prov.complete(safe, model)
                     self._record(prov, safe, resp, time.perf_counter() - t0)
                     br.ok()
-                    if budget:
-                        budget.charge(resp.cost_usd)
-                    self.cache[key] = resp
-                    if len(self.cache) > 2000:
-                        self.cache.pop(next(iter(self.cache)))
+                    if spent:
+                        resp.cost_usd = sum(spent)
+                    elif scopes and resp.cost_usd > 0:                      # a provider that does not meter its own requests
+                        self.budgets.settle(tenant, scopes, 0.0, resp.cost_usd)
+                    if pi > 0:
+                        resp.fallback = f"{getattr(self.providers[0], 'name', 'primary')} unavailable: {str(last)[:200]}"
+                    else:
+                        self.cache[key] = resp
+                        if len(self.cache) > 2000:
+                            self.cache.pop(next(iter(self.cache)))
                     if self.cassette_mode == "record" and self.cassette_path:
                         with self.cassette_path.open("a") as f:
                             f.write(json.dumps({"key": key, "text": resp.text, "data": resp.data, "model": resp.model}, default=str) + "\n")
@@ -290,9 +356,31 @@ class Gateway:
                     last = e
                     br.probing = False
                     break
-            if pi + 1 < len(self.providers):
+                finally:
+                    _METER.reset(token)
+            if pi + 1 < len(providers):
                 self.stats["fallbacks"] += 1
         raise GatewayError(f"all providers failed for {req.task}: {last}")
+
+    def _log(self, req: LLMRequest, tenant: str, model: str, status: str, started: float, resp: LLMResponse | None = None, reason: str = "") -> None:
+        """The persistent record of every model request, successful or not."""
+        if not self.store:
+            return
+        run = RUN.get()
+        d = descriptor(self.s)
+        row = {"call_id": new_id("lc_"), "tenant_id": tenant, "case_id": req.case_id, "run_id": run["run_id"] if run else None, "agent": req.agent,
+               "task": req.task, "provider": (resp.provider if resp else d["provider"]), "model": (resp.model if resp else model),
+               "model_config": {**d["config"], "temperature": req.temperature, "max_tokens": req.max_tokens, "endpoint": d["endpoint"]},
+               "prompt_version": d["prompt_version"], "release_id": release_id(d), "status": status, "degraded": int(bool(resp and resp.degraded)),
+               "fallback": int(bool(resp and resp.fallback)), "reason": reason[:300] or None, "tokens_in": resp.tokens_in if resp else 0,
+               "tokens_out": resp.tokens_out if resp else 0, "cost_usd": resp.cost_usd if resp else 0.0,
+               "latency_ms": int((time.perf_counter() - started) * 1000), "created_at": iso(now())}
+        self.store.insert("llm_calls", row)
+        if run is not None:
+            run["calls"].append(row)
+        if status in ("FALLBACK", "DEGRADED", "BLOCKED", "BUDGET", "ERROR") and req.case_id:
+            self.store.audit(tenant, "gateway", "system", f"LLM_{status}", "case", req.case_id,
+                             {"task": req.task, "provider": row["provider"], "reason": row["reason"], "release_id": row["release_id"]})
 
     def _record(self, prov: Provider, req: LLMRequest, resp: LLMResponse, dt: float) -> None:
         st = self.stats

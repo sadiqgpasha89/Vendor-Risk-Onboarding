@@ -319,6 +319,8 @@ def retrieval_suite() -> dict:
 def check(thresholds: dict, metrics: dict) -> list[str]:
     fails = []
     for ev, t in thresholds.items():
+        if ev.startswith("_"):
+            continue
         v = metrics.get(t["metric"])
         if v is None:
             fails.append(f"{ev}: metric {t['metric']} missing")

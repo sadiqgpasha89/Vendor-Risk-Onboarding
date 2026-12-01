@@ -124,8 +124,8 @@ class GuardrailTests(Base):
             self.svc.gateway.complete(LLMRequest(task="reader.extract", agent="A4", context={"doc_id": "d", "doc_type": "x", "pages": [""]}))
 
     def test_budget_hard_stop(self):
-        b = self.svc.gateway.budget_for("c1")
-        b.spent = b.limit
+        tenant, scopes = self.svc.gateway.scopes(LLMRequest(task="synth.narrative", case_id="c1"))
+        self.svc.gateway.budgets.settle(tenant, scopes, 0.0, scopes[0][1])
         with self.assertRaises(BudgetExceeded):
             self.svc.gateway.complete(LLMRequest(task="synth.narrative", case_id="c1", context={}))
 

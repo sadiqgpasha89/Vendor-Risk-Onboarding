@@ -1,5 +1,7 @@
 # Running the evals against a real LLM
 
+> Release gate, budgets and production enforcement: [LLM_RELEASES.md](LLM_RELEASES.md). No real provider has been evaluated.
+
 Not run by the authors (no model access). Copy `.env.example` to `.env`.
 
 Ollama: `LLM_PROVIDER=ollama`, `LLM_MODEL=qwen2.5:14b` (any pulled model), optional `OLLAMA_BASE_URL`.

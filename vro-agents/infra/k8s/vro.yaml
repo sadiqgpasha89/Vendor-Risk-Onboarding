@@ -6,7 +6,10 @@ data:
   APP_ENV: prod
   VRO_DEV_AUTH: "0"
   LLM_PROVIDER: anthropic        # ollama|google|openai|anthropic, only after approval. "rules" is refused when APP_ENV=prod.
-  LLM_ALLOW_FALLBACK: "1"
+  LLM_ALLOW_FALLBACK: "0"        # 1 lets only narrative and drafts fall back (flagged); extraction and verification never do in prod
+  LLM_PRICE_IN_PER_M: "0"        # REQUIRED for hosted providers: USD per 1M tokens, or the API refuses to start
+  LLM_PRICE_OUT_PER_M: "0"
+  BUDGET_USD_TENANT_MONTHLY: "0"  # REQUIRED for hosted providers
   OIDC_ISSUER: https://idp.example.com/
   OIDC_AUDIENCE: vro-api
   ALLOWED_HOSTS: vro.example.com

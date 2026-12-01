@@ -552,11 +552,17 @@ class Workflow:
                                f"Review the screening history. Stale decisions: {', '.join(stale)}", False)
         return n > 0
 
+    # ------------------------------------------------------------------ model integrity
+    def llm_degradations(self, case_id: str) -> list[dict]:
+        """Places where a backup or templated answer stood in for the configured model."""
+        return self.store.query("SELECT task, provider, status, reason, created_at FROM llm_calls WHERE case_id=? AND (degraded=1 OR fallback=1) "
+                                "ORDER BY created_at", (case_id,))
+
     # ------------------------------------------------------------------ policy integrity
     def _policy_ready(self, case: dict) -> bool:
         """Automated stages that decide something wait, visibly, while the policy is not approved."""
         self.svc.refresh_policy()
-        problems = self.svc.policy_problems()
+        problems = self.svc.policy_problems() + self.svc.gateway.release_problems()
         current = self.case(case["case_id"])
         context = current.get("context") or {}
         if problems:
@@ -674,6 +680,7 @@ class Workflow:
         self.svc.governance.record_version(self.policy.snapshot, "system:decision")
         self.store.audit(case["tenant_id"], actor.user_id, "human", f"GATE_{gate}_{d.decision}", "case", case["case_id"],
                          {"role": actor.role, "rationale": d.rationale, "conditions": d.conditions, "policy_version": self.svc.policy.version,
+                          "reason_code": d.reason_code,
                           "scoring_version": self.svc.scoring.version})
 
     @case_locked
@@ -731,6 +738,9 @@ class Workflow:
     def _g3(self, case, actor, d):
         if case["state"] != "HUMAN_REVIEW":
             raise PolicyError("E_STATE", "case is not in HUMAN_REVIEW")
+        if d.decision == "APPROVE" and d.reason_code != "ACKNOWLEDGE_DEGRADED" and (bad := self.llm_degradations(case["case_id"])):
+            raise PolicyError("E_DEGRADED", f"{len(bad)} model answer(s) were replaced by backup or templated output ({bad[-1]['task']}); "
+                                            "review them and approve with reason_code ACKNOWLEDGE_DEGRADED")
         self._decide(case, "G3", actor, d)
         if d.decision == "APPROVE":
             self.policy.check_can_approve(self.open_criticals(case["case_id"]))

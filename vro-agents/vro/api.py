@@ -29,6 +29,7 @@ from . import packet as packet_mod
 from .agents.services import Services
 from .config import ROOT, Settings, is_production
 from .llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
+from .llm_release import ReleaseError, descriptor, release_id
 from .governance import SIGNOFF_CAPACITIES, GovernanceError, load_snapshot, provenance_problems, version_of
 from .handlers import build_handlers
 from .jobs import QueueFull, Worker
@@ -105,6 +106,9 @@ AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("POST", "/v1/admin/sweep", "sweep", ("admin",)),
     ("POST", "/v1/admin/audit/verify", "audit_verify", ("admin",)),
     ("GET", "/v1/jobs/{jid}", "job_get", VIEW),
+    ("GET", "/v1/admin/llm", "llm_status", ("admin", "model_review")),
+    ("POST", "/v1/admin/llm/reports", "llm_submit", ("admin",)),
+    ("POST", "/v1/admin/llm/reports/{rid}/review", "llm_review", ("model_review",)),
     ("GET", "/v1/admin/jobs", "admin_jobs", ("admin",)),
     ("POST", "/v1/admin/jobs/{jid}/retry", "admin_job_retry", ("admin",)),
     ("GET", "/v1/dev/scenarios", "dev_scenarios", ("read", "create_case")),
@@ -289,6 +293,7 @@ def build_app(svc: Services | None = None) -> Starlette:
             "tasks": tasks, "assessment": a, "documents": docs,
             "missing_docs": wf.missing_docs(c) if c["state"] not in ("NEW",) else [],
             "evidence_blockers": wf.evidence_blockers(c) if c["state"] not in ("NEW", "INTAKE_REVIEW", "REJECTED", "CLOSED") else [],
+            "llm_degraded": wf.llm_degradations(case_id),
             "plan": plan, "screening": q("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NULL ORDER BY score DESC", (case_id,)),
             "screening_history": q("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NOT NULL ORDER BY superseded_at DESC", (case_id,)),
             "findings": q("SELECT * FROM findings WHERE case_id=? AND status='OPEN' ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END", (case_id,)),
@@ -355,9 +360,20 @@ def build_app(svc: Services | None = None) -> Starlette:
             L += [f'vro_jobs_tenant{{tenant="{label}",status="{s}"}} {n}' for s, n in sorted(t["counts"].items())]
             L.append(f'vro_job_retries_total{{tenant="{label}"}} {t["retries"]}')
         L.append(f'vro_job_oldest_queued_age_seconds {max([t["oldest_queued_age_s"] for t in stats.values()], default=0.0)}')
-        r = st.one("SELECT COALESCE(SUM(cost_usd),0) c, COUNT(*) n FROM agent_runs")
+        runs, cost, calls = 0, 0.0, Counter()
+        for tenant in [*st.tenant_ids(), "_platform"]:                 # persistent, cross-replica figures (per tenant because of RLS)
+            with st.tenant_scope(tenant):
+                r = st.one("SELECT COUNT(*) n FROM agent_runs WHERE tenant_id=?", (tenant,))
+                runs += r["n"]
+                for x in st.query("SELECT provider, status, COUNT(*) n, COALESCE(SUM(cost_usd),0) c FROM llm_calls WHERE tenant_id=? GROUP BY provider, status", (tenant,)):
+                    calls[(x["provider"], x["status"])] += x["n"]
+                    cost += x["c"]
+        L.append("# TYPE vro_llm_requests counter")
+        for (provider, status), n in sorted(calls.items()):
+            L.append(f'vro_llm_requests{{provider="{re.sub(r"[^A-Za-z0-9_.,-]", "_", str(provider))}",status="{status}"}} {n}')
+        L.append(f"vro_llm_release_approved {int(not svc.gateway.release_problems())}")
         g = svc.gateway
-        L += [f"vro_agent_cost_usd_total {r['c']}", f"vro_agent_runs_total {r['n']}", f"vro_llm_calls_total {g.stats['calls']}", f"vro_llm_retries_total {g.stats['retries']}",
+        L += [f"vro_agent_cost_usd_total {cost}", f"vro_agent_runs_total {runs}", f"vro_llm_calls_total {g.stats['calls']}", f"vro_llm_retries_total {g.stats['retries']}",
               f"vro_llm_fallbacks_total {g.stats['fallbacks']}", f"vro_llm_tokens_in_total {g.stats['tokens_in']}", f"vro_llm_tokens_out_total {g.stats['tokens_out']}",
               f"vro_llm_latency_seconds_total {g.stats['latency_s']}"]
         for i, b in enumerate(g.breakers):
@@ -721,6 +737,35 @@ def build_app(svc: Services | None = None) -> Starlette:
         svc.refresh_policy()
         return JSONResponse({"status": status, "policy_version": svc.policy.version, "effective_from": effective})
 
+    def llm_status(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        current = descriptor(svc.settings)
+        return JSONResponse({"governance": svc.settings.llm_governance, "release_id": release_id(current), "release": current,
+                             "approved": svc.gateway.releases.approved(release_id(current)), "problems": svc.gateway.release_problems(),
+                             "reports": svc.gateway.releases.listing()})
+
+    def llm_submit(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        try:
+            rid = svc.gateway.releases.submit(body_json(request).get("report") or {}, descriptor(svc.settings), actor.user_id)
+        except ReleaseError as e:
+            raise ApiError(409, e.code, e.message)
+        st.audit(actor.tenant_id, actor.user_id, "human", "LLM_REPORT_SUBMITTED", "llm_release", rid, {})
+        return JSONResponse({"report_id": rid}, status_code=201)
+
+    def llm_review(request):
+        actor = actor_of(request, svc)
+        need_platform(actor, svc)
+        d = body_json(request)
+        try:
+            row = svc.gateway.releases.review(request.path_params["rid"], actor.user_id, str(d.get("decision", "")), str(d.get("rationale", "")))
+        except ReleaseError as e:
+            raise ApiError(404 if e.code == "E_NOT_FOUND" else 409, e.code, e.message)
+        st.audit(actor.tenant_id, actor.user_id, "human", f"LLM_RELEASE_{row['decision']}", "llm_release", row["release_id"], {"report_id": row["report_id"]})
+        return JSONResponse({"release_id": row["release_id"], "decision": row["decision"]}, status_code=201)
+
     def admin_jobs(request):
         actor = actor_of(request, svc)
         status = request.query_params.get("status", "DEAD")
@@ -897,7 +942,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         "admin_sanctions_decide": admin_sanctions_decide, "admin_status": admin_status, "admin_kill": admin_kill, "policy_request": policy_request,
         "policy_eval": policy_eval, "policy_status": policy_status, "policy_signoff": policy_signoff, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
         "doc_original": doc_original, "doc_review": doc_review, "doc_page_image": doc_page_image, "doc_delete": doc_delete, "evidence_waive": evidence_waive,
-        "dev_scenarios": dev_scenarios, "dev_load": dev_load, "admin_jobs": admin_jobs, "admin_job_retry": admin_job_retry,
+        "dev_scenarios": dev_scenarios, "dev_load": dev_load, "admin_jobs": admin_jobs, "llm_status": llm_status, "llm_submit": llm_submit, "llm_review": llm_review, "admin_job_retry": admin_job_retry,
     }
     routes = [Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics))]
     routes += [Route(path, offload(secured(handlers[name], perms)), methods=[method]) for method, path, name, perms in AUTHZ]

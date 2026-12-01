@@ -43,7 +43,7 @@ class PureHelpers(unittest.TestCase):
 
     def test_migrations_are_ordered_and_parametrised(self):
         files = sorted(p.name for p in store_pg.MIGRATIONS.glob("*.sql"))
-        self.assertEqual(files, ["0001_init.sql", "0002_pgvector_fts.sql", "0003_rls.sql", "0004_sanctions_versions.sql", "0005_audit_insert_rls.sql", "0006_drop_list_versions.sql", "0007_job_queue.sql", "0008_document_storage.sql", "0009_document_storage_rls.sql", "0010_policy_governance.sql", "0011_policy_governance_rls.sql"])
+        self.assertEqual(files, ["0001_init.sql", "0002_pgvector_fts.sql", "0003_rls.sql", "0004_sanctions_versions.sql", "0005_audit_insert_rls.sql", "0006_drop_list_versions.sql", "0007_job_queue.sql", "0008_document_storage.sql", "0009_document_storage_rls.sql", "0010_policy_governance.sql", "0011_policy_governance_rls.sql", "0012_llm_governance.sql", "0013_llm_governance_rls.sql"])
         self.assertIn(":embed_dim", (store_pg.MIGRATIONS / "0002_pgvector_fts.sql").read_text())
 
     def test_schema_covers_every_sqlite_table(self):
