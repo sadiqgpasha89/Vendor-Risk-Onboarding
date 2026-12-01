@@ -24,11 +24,11 @@ Source of truth: `policy/packs/default/gates.yaml` (this table is checked by a t
 | `infosec` | `read`, `gate:G3`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review` |
 | `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review`, `policy_signoff_legal` |
 | `manager` | `read`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `answer_addressed` |
-| `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive`, `policy_signoff_risk_owner` |
-| `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive`, `policy_signoff_risk_owner` |
+| `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive`, `policy_signoff_risk_owner`, `model_review` |
+| `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive`, `policy_signoff_risk_owner`, `model_review` |
 | `head_tprm` | `read`, `gate:GX`, `answer_addressed` |
 | `admin` | `read`, `admin`, `kill_switch`, `policy_activate`, `document_delete` |
-| `compliance` | `read`, `policy_signoff_compliance` |
+| `compliance` | `read`, `policy_signoff_compliance`, `model_review` |
 | `auditor` | `read`, `audit_export`, `document_download` |
 
 | Gate | Decided by | Gate | Decided by |
@@ -66,4 +66,4 @@ integration: whoever holds its secret can upload for any tenant, so give it only
 * Set `VRO_PLATFORM_TENANT` in production.
 * Custom policy packs must add the new permissions (`read_own`, `case_advance`, `case_hold`, `material_change`, `contracting`,
   `finding_disposition`, `finding_dispute`, `answer_addressed`, `accept_high_risk`, `document_download`,
-  `evidence_waive`, `document_delete`, `document_review`, `policy_signoff_*`) or those actions will be refused.
+  `evidence_waive`, `document_delete`, `document_review`, `policy_signoff_*`, `model_review`) or those actions will be refused.

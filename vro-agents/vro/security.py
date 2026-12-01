@@ -204,6 +204,11 @@ def production_problems(s) -> list[str]:
         p.append("VRO_SANCTIONS_PROFILE=demo allows synthetic sanctions data: unset it")
     if any(v.startswith(("dev-secret", "change-me")) for v in s.sanctions_source_secrets.values()):
         p.append("a per-source sanctions webhook secret is still a placeholder")
+    if s.llm_provider.lower() in ("google", "gemini", "openai", "anthropic"):
+        if s.llm_price_in_per_m <= 0 or s.llm_price_out_per_m <= 0:
+            p.append("LLM_PRICE_IN_PER_M and LLM_PRICE_OUT_PER_M must be set for a hosted provider, otherwise budgets cannot be enforced")
+        if s.budget_usd_tenant_month <= 0:
+            p.append("BUDGET_USD_TENANT_MONTHLY must be set for a hosted provider")
     if s.llm_provider == "rules" and s.app_env in ("prod", "production"):
         p.append("LLM_PROVIDER=rules is a keyword baseline, not a model: acceptable only as a deliberate degraded mode")
     return p

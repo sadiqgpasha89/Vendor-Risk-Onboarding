@@ -5,11 +5,11 @@ from __future__ import annotations
 
 # tables with a tenant_id column, isolated by a policy on it
 TENANT_TABLES = ("tenant", "vendor", "ownership_edge", "cases", "documents", "doc_chunks", "claims", "screening_results", "assessments", "findings",
-                 "questions", "approvals", "gate_tasks", "agent_runs", "drafts", "feedback", "policy_activations", "idempotency", "jobs", "document_blobs", "evidence_waivers")
+                 "questions", "approvals", "gate_tasks", "agent_runs", "drafts", "feedback", "policy_activations", "idempotency", "jobs", "document_blobs", "evidence_waivers", "llm_budgets", "llm_calls")
 # tables without tenant_id, isolated through their parent
 CHILD_TABLES = {"claim_evidence": "claims", "claim_versions": "claims", "tool_calls": "agent_runs"}
 # deployment-wide tables that hold no tenant data
-GLOBAL_TABLES = ("flags", "nonces", "schema_migrations", "sanctions_versions", "policy_versions", "policy_signoffs", "policy_activation_log")
+GLOBAL_TABLES = ("flags", "nonces", "schema_migrations", "sanctions_versions", "policy_versions", "policy_signoffs", "policy_activation_log", "llm_releases", "llm_release_reviews")
 POLICIES = {**{t: {"tenant_isolation": "*"} for t in (*TENANT_TABLES, *CHILD_TABLES)}, "audit_events": {"audit_insert": "a", "audit_read": "r"}}
 SETTING = "app.tenant_id"
 

@@ -24,7 +24,9 @@ from pathlib import Path
 from vro.agents.services import Services
 from vro.config import Settings
 from vro.llm_gateway import Gateway
-from vro.util import set_now
+from vro.llm_release import descriptor, release_id
+from vro.store import make_store
+from vro.util import canonical_json, iso, now, set_now, sha256_bytes, sha256_text
 
 from . import runner
 
@@ -33,7 +35,8 @@ PAID = {"google", "openai", "anthropic"}
 
 def build_factory(a, created: list):
     def factory(pack: str) -> Services:
-        s = Settings(db_path=":memory:", policy_pack=pack, llm_provider="ollama" if a.backend == "scripted" else a.backend)
+        s = Settings(db_path=":memory:", policy_pack=pack, llm_provider="ollama" if a.backend == "scripted" else a.backend, app_env="test",
+                     policy_governance="demo", llm_governance="demo", job_embedded_workers=0)
         if a.model:
             s.llm_model_small = s.llm_model_mid = s.llm_model_large = a.model
         if a.base_url:
@@ -42,10 +45,11 @@ def build_factory(a, created: list):
         if a.backend == "scripted":
             from vro.llm_live import LiveProvider
             from .scripted_backend import ScriptedBackend
-            gw = Gateway(s, providers=[LiveProvider(ScriptedBackend(), s)])
+            providers = {"providers": [LiveProvider(ScriptedBackend(), s)]}
         else:
-            gw = Gateway(s, cassette=a.cassette, cassette_mode=a.mode)
-        svc = Services(s, gateway=gw)
+            providers = {"cassette": a.cassette, "cassette_mode": a.mode}
+        store = make_store(s)                               # the gateway needs it to record calls (latency, cost, status)
+        svc = Services(s, store=store, gateway=Gateway(s, store, **providers))
         created.append(svc)
         return svc
     return factory
@@ -68,9 +72,51 @@ def totals(created: list) -> dict:
     return t
 
 
-def baseline_diff(live_runs: dict, quick: bool, pack: str) -> list[dict]:
-    runner.SERVICE_FACTORY = None
-    _, base = runner.scenario_suite(pack, quick)
+def dataset_hash() -> str:
+    """Identifies exactly which synthetic scenarios and expectations were evaluated."""
+    files = sorted(p for p in runner.SYN.rglob("*") if p.is_file())
+    return sha256_text(canonical_json({str(p.relative_to(runner.SYN)): sha256_bytes(p.read_bytes()) for p in files}))
+
+
+def call_metrics(created: list) -> dict:
+    """Latency, JSON validity and cost from the persisted call records."""
+    calls, cases, repairs = [], set(), 0
+    for svc in created:
+        rows = svc.store.query("SELECT case_id, latency_ms, cost_usd, status FROM llm_calls")
+        calls += rows
+        cases |= {(id(svc), r["case_id"]) for r in rows if r["case_id"]}
+        repairs += sum(getattr(p, "stats", {}).get("json_repairs", 0) for p in svc.gateway.providers)
+    done = sorted(r["latency_ms"] for r in calls if r["status"] in ("OK", "DEGRADED"))
+    if not done:
+        return {}
+
+    def pct(q: float) -> int:
+        return done[min(len(done) - 1, int(q * len(done)))]
+    return {"latency_p50_ms": pct(0.5), "latency_p95_ms": pct(0.95), "json_valid_rate": round(max(0.0, 1 - repairs / max(1, len(calls))), 4),
+            "cost_per_case_usd": round(sum(r["cost_usd"] for r in calls) / max(1, len(cases)), 6),
+            "failed_calls": sum(r["status"] in ("ERROR", "BUDGET", "BLOCKED") for r in calls),
+            "degraded_calls": sum(r["status"] in ("DEGRADED", "FALLBACK") for r in calls)}
+
+
+def extraction_agreement(live_runs: dict, base_runs: dict) -> float:
+    """Share of (scenario, predicate) extractions found by the rules baseline that the model also produced from document evidence."""
+    def found(svc, case_id):
+        case = svc.store.get("cases", "case_id", case_id)
+        return {r["predicate"] for r in svc.store.query("SELECT DISTINCT c.predicate FROM claims c JOIN claim_evidence e ON e.claim_id=c.claim_id "
+                                                        "WHERE c.vendor_id=? AND e.source_type='document'", (case["vendor_id"],))}
+    want = hit = 0
+    for k, (bsvc, br) in base_runs.items():
+        if k not in live_runs:
+            continue
+        expected = found(bsvc, br["case_id"])
+        lsvc, lr = live_runs[k]
+        got = found(lsvc, lr["case_id"])
+        want += len(expected)
+        hit += len(expected & got)
+    return round(hit / want, 4) if want else 0.0
+
+
+def baseline_diff(live_runs: dict, base: dict) -> list[dict]:
     out = []
     for k, (_, lr) in live_runs.items():
         br = base[k][1]
@@ -115,13 +161,20 @@ def main(argv=None) -> int:
     m.update(runner.injection_suite(a.pack, a.quick))
     m.update(runner.verifier_suite(runs))
     m.update(runner.boundary_suite(runs, a.pack))
-    diff = baseline_diff(runs, a.quick, a.pack)
+    m.update(call_metrics(created))
     runner.SERVICE_FACTORY = None
+    _, base = runner.scenario_suite(a.pack, a.quick)
+    m["extraction_agreement"] = extraction_agreement(runs, base)
+    diff = baseline_diff(runs, base)
     set_now(None)
     fails = runner.check(th, m)
-    s0 = Settings(llm_provider=a.backend if a.backend != "scripted" else "ollama")
+    settings = created[0].settings
+    approval = th.get("_approval") or {}
     rep = {"passed": not fails, "failures": fails, "metrics": m, "baseline_diff": diff, "usage": totals(created), "seconds": round(time.time() - t0, 1),
-           "provider": a.backend, "models": {"small": a.model or s0.llm_model_small, "mid": a.model or s0.llm_model_mid, "large": a.model or s0.llm_model_large},
+           "kind": "scripted" if a.backend == "scripted" else "replay" if a.mode == "replay" else "live",
+           "release": descriptor(settings), "release_id": release_id(descriptor(settings)), "dataset_sha256": dataset_hash(),
+           "thresholds": {**approval, "sha256": sha256_bytes((runner.ROOT / "thresholds_live.yaml").read_bytes())}, "generated_at": iso(now()),
+           "provider": a.backend, "models": descriptor(settings)["models"],
            "quick": a.quick, "note": "scripted backend is not a model" if a.backend == "scripted" else ""}
     Path(a.out).write_text(json.dumps(rep, indent=1, default=str))
     show = {k: v for k, v in m.items() if not isinstance(v, (list, dict))}

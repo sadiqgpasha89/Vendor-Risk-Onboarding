@@ -20,7 +20,7 @@ from . import offline
 from .agents.prompts import untrusted_block
 from .config import Settings
 from .llm_backends import ChatBackend, ChatResult
-from .llm_gateway import GatewayError, LLMRequest, LLMResponse, RetryableError, extract_json, redact
+from .llm_gateway import GatewayError, LLMRequest, LLMResponse, RetryableError, extract_json, metered, redact
 from .quotes import locate_quote
 
 REPAIR_MARK = "\n\nYour previous answer was invalid:"
@@ -247,14 +247,17 @@ class LiveProvider:
         acc = {"in": 0, "out": 0}
         data = h(req, model, acc)
         cost = (acc["in"] * self.s.llm_price_in_per_m + acc["out"] * self.s.llm_price_out_per_m) / 1e6
-        return LLMResponse(text=json.dumps(data, default=str), data=data, tokens_in=acc["in"], tokens_out=acc["out"], cost_usd=cost, model=model, provider=self.name)
+        return LLMResponse(text=json.dumps(data, default=str), data=data, tokens_in=acc["in"], tokens_out=acc["out"], cost_usd=cost, model=model,
+                           provider=self.name, degraded=acc.get("degraded", ""))
 
     def _ask(self, req: LLMRequest, model: str, user: str, acc: dict, schema: dict | None = None, max_tokens: int | None = None) -> Any:
         """One model call returning parsed JSON, with a single format-repair retry. `user` is redacted here (R10)."""
         last = ""
         for attempt in range(2):
             msg = redact(user) + (f"\n\nYour previous reply was not valid JSON ({last}). Reply with ONLY the JSON object." if attempt else "")
-            r: ChatResult = self.backend.chat(req.system, msg, model, schema=schema, max_tokens=max_tokens or req.max_tokens, temperature=req.temperature)
+            limit = max_tokens or req.max_tokens
+            r: ChatResult = metered(lambda: self.backend.chat(req.system, msg, model, schema=schema, max_tokens=limit, temperature=req.temperature),
+                                    len((req.system + msg).encode()), limit)
             acc["in"] += r.tokens_in
             acc["out"] += r.tokens_out
             try:
@@ -334,8 +337,9 @@ class LiveProvider:
             if not text or any(n not in allowed for n in re.findall(r"\d+(?:\.\d+)?", text)):
                 raise ValueError("narrative missing or introduced numbers")
             return {"narrative": text}
-        except (ValueError, RetryableError):
+        except (ValueError, RetryableError) as e:
             self.stats["degraded"] += 1
+            acc["degraded"] = f"model narrative replaced by templated text: {str(e)[:120]}"
             return offline.synth_narrative(req)
 
     def _comms(self, req: LLMRequest, model: str, acc: dict) -> dict:
@@ -346,6 +350,7 @@ class LiveProvider:
             if not body or re.search(r"\b(has been sent|was sent|i have sent)\b", body, re.I):
                 raise ValueError("bad draft")
             return {"body": body if body.upper().startswith("DRAFT") else "DRAFT - NOT SENT.\n\n" + body, "kind": c.get("kind")}
-        except (ValueError, RetryableError):
+        except (ValueError, RetryableError) as e:
             self.stats["degraded"] += 1
+            acc["degraded"] = f"model draft replaced by templated text: {str(e)[:120]}"
             return offline.comms_draft(req)

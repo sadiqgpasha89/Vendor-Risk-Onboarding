@@ -23,7 +23,7 @@ URL = os.environ.get("VRO_TEST_DATABASE_URL")
 KEYS = {"tenant": "tenant_id", "vendor": "vendor_id", "ownership_edge": "edge_id", "cases": "case_id", "documents": "doc_id", "doc_chunks": "chunk_id",
         "claims": "claim_id", "screening_results": "screening_id", "assessments": "assessment_id", "findings": "finding_id",
         "questions": "question_id", "approvals": "approval_id", "gate_tasks": "task_id", "agent_runs": "run_id", "drafts": "draft_id",
-        "feedback": "feedback_id", "policy_activations": "activation_id", "idempotency": "key", "jobs": "job_id", "document_blobs": "storage_key", "evidence_waivers": "waiver_id",
+        "feedback": "feedback_id", "policy_activations": "activation_id", "idempotency": "key", "jobs": "job_id", "document_blobs": "storage_key", "evidence_waivers": "waiver_id", "llm_budgets": "scope_key", "llm_calls": "call_id",
         "claim_evidence": "evidence_id", "claim_versions": "claim_id", "tool_calls": "call_id"}
 A, B = "t_alpha", "t_beta"
 
@@ -33,6 +33,8 @@ def seed_row(table: str, tenant: str) -> dict:
     row = {KEYS[table]: rid}
     if table in TENANT_TABLES:
         row["tenant_id"] = tenant
+    if table == "llm_budgets":
+        row.update(spent_usd=0, reserved_usd=0)
     if table == "document_blobs":
         row.update(seq=0, data=b"bytes")
     if table == "evidence_waivers":
@@ -195,11 +197,13 @@ class Isolation(PgBase):
         for t in self.tables:
             col, key = KEYS[t], seed_row(t, B)[KEYS[t]]
             with self.app.tenant_scope(A):
-                self.app.update(t, col, key, {col: key + "_x"})
-                self.app.execute(f'DELETE FROM "{t}" WHERE "{col}"=?', (key,))
+                if t != "llm_calls":                         # append-only for the application role: no UPDATE at all
+                    self.app.update(t, col, key, {col: key + "_x"})
+                if t not in ("llm_calls", "llm_budgets"):
+                    self.app.execute(f'DELETE FROM "{t}" WHERE "{col}"=?', (key,))
             with self.app.tenant_scope(B):
                 self.assertIsNotNone(self.app.get(t, col, key), t)
-        for t in TENANT_TABLES:                          # nor give away its own row to another tenant
+        for t in (x for x in TENANT_TABLES if x != "llm_calls"):     # nor give away its own row to another tenant
             with self.app.tenant_scope(A), self.assertRaises(store_pg.psycopg.errors.InsufficientPrivilege, msg=t):
                 self.app.update(t, KEYS[t], seed_row(t, A)[KEYS[t]], {"tenant_id": B})
         for sql in ("UPDATE audit_events SET actor='x'", "DELETE FROM audit_events", "TRUNCATE cases", "SELECT * FROM vro_audit_all()",

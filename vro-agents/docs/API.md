@@ -35,6 +35,9 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | GET | `/v1/audit/export` | `audit_export` | Tenant audit export with chain verification |
 | GET | `/v1/vendors/{vid}/timeline` | `read` | Vendor history |
 | GET | `/v1/kpis` | `read` | Tenant KPIs |
+| GET | `/v1/admin/llm` | `admin` or `model_review` | Current model release, approval state, submitted reports |
+| POST | `/v1/admin/llm/reports` | `admin` | Submit a `{report}` from `evals.live` for the configured release |
+| POST | `/v1/admin/llm/reports/{rid}/review` | `model_review` | `APPROVE` or `REJECT` with `rationale` (not the submitter) |
 | GET | `/v1/admin/jobs` | `admin` | The tenant's jobs by `?status=` (default `DEAD`) |
 | POST | `/v1/admin/jobs/{jid}/retry` | `admin` | Re-queue a dead or failed job |
 | GET | `/v1/admin/sanctions` | `admin` | Screening health, active list versions and history |

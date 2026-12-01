@@ -49,6 +49,7 @@ def build(svc: Services, case_id: str) -> dict:
         "required_docs": [{"doc_type": d, "present": d in have} for d in plan["required_docs"]],
         "policy_version": (a or {}).get("policy_version") or svc.policy.version, "scoring_version": (a or {}).get("scoring_version"),
         "assumptions": (a or {}).get("assumptions") or [], "regulation_refs": plan["regulation_refs"],
+        "llm_degraded": st.query("SELECT task, status, reason FROM llm_calls WHERE case_id=? AND (degraded=1 OR fallback=1) ORDER BY created_at", (case_id,)),
         "decisions_policy": sorted({x["policy_version"] for x in approvals if x.get("policy_version")}),
         "open_critical": sum(1 for f in findings if f["severity"] == "CRITICAL" and f["disposition"] not in ("REMEDIATED", "ACCEPT_RISK")),
         "audit_chain": chain, "disclaimer": "Decision support only. Regulatory references are engineering inputs marked VERIFY and are not legal advice.",
@@ -72,6 +73,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #d5dbe3;padding
 <h2>Sanctions and ownership screening</h2>
 <table><tr><th>Subject</th><th>Role</th><th>Best list candidate</th><th>Score</th><th>System</th><th>Human disposition (G1)</th></tr>
 {% for s in p.screening %}<tr><td>{{ s.subject_name }}</td><td>{{ s.subject_role }}</td><td>{{ s.match_name or '-' }}</td><td>{{ '%.2f'|format(s.score) }}</td><td>{{ s.auto_disposition }} / {{ s.recommendation }}</td><td>{{ s.human_disposition or ('-' if s.auto_disposition=='NO_CANDIDATE' else 'PENDING') }}{% if s.dispositioned_by %} by {{ s.dispositioned_by }}{% endif %}{% if s.rationale %}<br><span class="q">{{ s.rationale }}</span>{% endif %}</td></tr>{% endfor %}</table>
+{% if p.llm_degraded %}<p class="warn"><b>Model output was replaced {{ p.llm_degraded|length }} time(s).</b>{% for d in p.llm_degraded %}<br>{{ d.task }} ({{ d.status }}): {{ d.reason }}{% endfor %}</p>{% endif %}
 <h2>Policy and assumptions</h2>
 <p>Assessed under policy <b>{{ p.policy_version }}</b>{% if p.scoring_version %}, scoring <b>{{ p.scoring_version }}</b>{% endif %}.{% if p.decisions_policy %} Decisions recorded under: {{ p.decisions_policy|join(', ') }}.{% endif %}</p>
 {% if p.assumptions %}<ul>{% for x in p.assumptions %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}<p class="small">No unknown inputs were assumed.</p>{% endif %}
