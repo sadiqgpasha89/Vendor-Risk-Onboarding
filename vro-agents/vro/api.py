@@ -63,6 +63,42 @@ class ListUpdate(BaseModel):
     content_base64: str
 
 
+VIEW = ("read", "read_own")                    # read_own is further limited to the caller's own cases
+ANY_GATE = ("<any gate role>",)
+# (method, path, handler, permissions: the caller's role needs any one). Every authenticated route MUST be listed here.
+AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("POST", "/v1/cases", "cases_create", ("create_case",)),
+    ("GET", "/v1/cases", "cases_list", VIEW),
+    ("GET", "/v1/cases/{cid}", "case_get", VIEW),
+    ("POST", "/v1/cases/{cid}/documents", "doc_upload", ("upload",)),
+    ("GET", "/v1/cases/{cid}/documents/{did}", "doc_get", VIEW),
+    ("GET", "/v1/cases/{cid}/claims", "claims_list", VIEW),
+    ("POST", "/v1/cases/{cid}/gates/{gate}", "gate_decide", ANY_GATE),
+    ("POST", "/v1/cases/{cid}/screening/{sid}", "screening_decide", ("gate:G1",)),
+    ("POST", "/v1/cases/{cid}/findings/{fid}/disposition", "finding_disposition", ("finding_disposition",)),
+    ("POST", "/v1/cases/{cid}/findings/{fid}/dispute", "finding_dispute", ("finding_dispute",)),
+    ("POST", "/v1/cases/{cid}/questions/{qid}/answer", "question_answer", ("answer_question", "answer_sponsor_question", "answer_addressed")),
+    ("POST", "/v1/cases/{cid}/actions/{action}", "simple_action", ("case_advance", "case_hold", "material_change", "contracting")),
+    ("GET", "/v1/cases/{cid}/packet", "packet_get", VIEW),
+    ("GET", "/v1/cases/{cid}/audit", "audit_case", VIEW),
+    ("GET", "/v1/audit/export", "audit_export", ("audit_export",)),
+    ("GET", "/v1/vendors/{vid}/timeline", "vendor_timeline", ("read",)),
+    ("GET", "/v1/kpis", "kpis", ("read",)),
+    ("GET", "/v1/admin/sanctions", "admin_sanctions", ("admin",)),
+    ("POST", "/v1/admin/sanctions/{vid}/{action}", "admin_sanctions_decide", ("admin",)),
+    ("GET", "/v1/admin/status", "admin_status", ("admin",)),
+    ("POST", "/v1/admin/kill-switch", "admin_kill", ("kill_switch",)),
+    ("POST", "/v1/admin/policy/requests", "policy_request", ("policy_activate",)),
+    ("POST", "/v1/admin/policy/requests/{aid}/eval", "policy_eval", ("policy_activate",)),
+    ("POST", "/v1/admin/policy/requests/{aid}/approve", "policy_approve", ("policy_activate",)),
+    ("POST", "/v1/admin/sweep", "sweep", ("admin",)),
+    ("POST", "/v1/admin/audit/verify", "audit_verify", ("admin",)),
+    ("GET", "/v1/jobs/{jid}", "job_get", VIEW),
+    ("GET", "/v1/dev/scenarios", "dev_scenarios", ("read", "create_case")),
+    ("POST", "/v1/dev/scenarios/{key}/load", "dev_load", ("create_case",)),
+)
+
+
 LATENCY = Histogram()
 _ID_SEG = re.compile(r"/[a-z]{1,5}_[0-9a-f]{8,}")
 RATE_LIMITED: Counter = Counter()
@@ -106,6 +142,8 @@ class Auth:
         raise ApiError(status, "E_AUTH", "missing or invalid credentials" if status == 401 else "access denied")
 
     def actor(self, request: Request) -> Actor:
+        if cached := getattr(request.state, "actor", None):      # authenticate and rate limit once per request
+            return cached
         s, svc = self.svc.settings, self.svc
         h = request.headers.get("authorization", "")
         if not h.lower().startswith("bearer "):
@@ -156,6 +194,12 @@ def need(actor: Actor, svc: Services, perm: str) -> None:
         raise ApiError(403, "E_ROLE", f"role '{actor.role}' lacks permission '{perm}'")
 
 
+def need_platform(actor: Actor, svc: Services) -> None:
+    """Kill switches, policy activation and sanctions lists affect every tenant: only administrators of the operator's tenant may use them."""
+    if actor.tenant_id != svc.settings.platform_tenant:
+        raise ApiError(403, "E_PLATFORM", "this action affects all tenants and is reserved for platform administrators")
+
+
 def raw_body(request: Request) -> bytes:
     return getattr(request.state, "raw", b"")
 
@@ -195,7 +239,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         k = request.headers.get("idempotency-key")
         if not k:
             return None, None
-        key = f"{actor.tenant_id}:{request.method}:{request.url.path}:{k}"
+        key = f"{actor.tenant_id}:{actor.user_id}:{actor.role}:{request.method}:{request.url.path}:{k}"
         row = st.get("idempotency", "key", key)
         return key, (row["response"] if row else None)
 
@@ -204,14 +248,14 @@ def build_app(svc: Services | None = None) -> Starlette:
             st.insert("idempotency", {"key": key, "tenant_id": actor.tenant_id, "response": resp, "created_at": iso(now())})
 
     def case_view(case_id: str, actor: Actor) -> dict:
-        c = wf._scoped(case_id, actor)
+        c = wf.visible(case_id, actor)
         q = st.query
         tasks = q("SELECT * FROM gate_tasks WHERE case_id=? ORDER BY created_at", (case_id,))
         a = st.one("SELECT * FROM assessments WHERE case_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (case_id,))
         timeline = q("SELECT seq, ts, actor, actor_type, action, payload FROM audit_events WHERE entity_id=? OR (entity_type='document' AND payload LIKE ?) ORDER BY seq",
                      (case_id, f'%{c["vendor_id"]}%'))
         docs = q("SELECT doc_id, doc_type, filename, sha256, quarantine_status, hidden_text_flag, injection_flags, page_count, uploaded_by, uploaded_at, supersedes_doc_id, processed "
-                 "FROM documents WHERE vendor_id=? ORDER BY uploaded_at", (c["vendor_id"],))
+                 "FROM documents WHERE vendor_id=? AND tenant_id=? ORDER BY uploaded_at", (c["vendor_id"], actor.tenant_id))
         plan = svc.case_plan(case_id)
         return {
             "case": {k: c[k] for k in ("case_id", "tenant_id", "vendor_id", "requester_id", "preparer_id", "state", "proposed_tier", "final_tier", "emergency",
@@ -224,7 +268,8 @@ def build_app(svc: Services | None = None) -> Starlette:
             "questions": q("SELECT * FROM questions WHERE case_id=? ORDER BY created_at", (case_id,)),
             "drafts": q("SELECT * FROM drafts WHERE case_id=? ORDER BY created_at", (case_id,)),
             "approvals": q("SELECT * FROM approvals WHERE case_id=? ORDER BY decided_at", (case_id,)),
-            "claim_counts": {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) n FROM claims WHERE vendor_id=? GROUP BY status", (c["vendor_id"],))},
+            "claim_counts": {r["status"]: r["n"] for r in q("SELECT status, COUNT(*) n FROM claims WHERE vendor_id=? AND tenant_id=? GROUP BY status",
+                                                                 (c["vendor_id"], actor.tenant_id))},
             "open_critical": wf.open_criticals(case_id), "timeline": timeline,
             "allowed_gate_roles": {g: svc.policy.gate_roles(g, c["final_tier"] or c["proposed_tier"]) for g in ("G0", "G1", "G2", "G3", "G4", "GX")},
         }
@@ -296,6 +341,8 @@ def build_app(svc: Services | None = None) -> Starlette:
                   "FROM cases c LEFT JOIN vendor v ON v.vendor_id=c.vendor_id WHERE c.tenant_id=?"), [actor.tenant_id]
         if state:
             sql += " AND c.state=?"; p.append(state)
+        if not svc.policy.role_can(actor.role, "read"):
+            sql += " AND c.requester_id=?"; p.append(actor.user_id)
         return JSONResponse({"cases": st.query(sql + " ORDER BY c.updated_at DESC LIMIT 500", p)})
 
     def case_get(request):
@@ -321,7 +368,7 @@ def build_app(svc: Services | None = None) -> Starlette:
 
     def doc_get(request):
         actor = actor_of(request, svc)
-        c = wf._scoped(request.path_params["cid"], actor)
+        c = wf.visible(request.path_params["cid"], actor)
         d = st.one("SELECT * FROM documents WHERE doc_id=? AND vendor_id=? AND tenant_id=?", (request.path_params["did"], c["vendor_id"], actor.tenant_id))
         if not d:
             raise NotFound(request.path_params["did"])
@@ -333,12 +380,12 @@ def build_app(svc: Services | None = None) -> Starlette:
 
     def claims_list(request):
         actor = actor_of(request, svc)
-        c = wf._scoped(request.path_params["cid"], actor)
+        c = wf.visible(request.path_params["cid"], actor)
         rows = svc.ledger.get_claims(c["tenant_id"], c["vendor_id"], None, request.query_params.get("predicate"), request.query_params.get("status"),
                                      include_stale=True, with_evidence=True)
         if not request.query_params.get("status"):
             rows += [dict(r, evidence=svc.ledger.evidence(r["claim_id"]), badge=r["status"]) for r in
-                     st.query("SELECT * FROM claims WHERE vendor_id=? AND status IN ('REFUTED','SUPERSEDED')", (c["vendor_id"],))]
+                     st.query("SELECT * FROM claims WHERE vendor_id=? AND tenant_id=? AND status IN ('REFUTED','SUPERSEDED')", (c["vendor_id"], actor.tenant_id))]
         return JSONResponse({"claims": rows})
 
     def gate_decide(request):
@@ -379,24 +426,24 @@ def build_app(svc: Services | None = None) -> Starlette:
     def simple_action(request):
         actor = actor_of(request, svc)
         cid, act = request.path_params["cid"], request.path_params["action"]
-        d = body_json(request) if request.method == "POST" else {}
+        d = body_json(request)
         if act == "contracting-complete":
             c = wf.complete_contracting(actor, cid, d.get("note", "contract negotiated"))
         elif act == "proceed-with-gaps":
             c = wf.proceed_with_gaps(actor, cid)
         elif act == "hold":
-            need(actor, svc, "gate:G0") if actor.role not in ("analyst", "senior_analyst") else None
             c = wf.hold(actor, cid, d.get("reason", "on hold"))
         elif act == "resume":
-            c = wf.resume(actor, cid, d.get("to", "DUE_DILIGENCE"))
+            c = wf.resume(actor, cid, d.get("to"))
         elif act == "material-change":
             c = wf.material_change(actor, cid, d.get("kind", "unspecified"))
         elif act == "advance":
-            wf._scoped(cid, actor)
             if request.query_params.get("async") == "1":      # slow model calls: return 202 and poll /v1/jobs/{id}
+                wf.visible(cid, actor)
+                need(actor, svc, "case_advance")
                 job = jobs.submit(actor.tenant_id, cid, "advance", actor.user_id, lambda: {"state": wf.advance(cid)["state"]})
                 return JSONResponse({"job_id": job["job_id"], "status": job["status"]}, status_code=202, headers={"Location": f"/v1/jobs/{job['job_id']}"})
-            c = wf.advance(cid)
+            c = wf.request_advance(actor, cid)
         else:
             raise ApiError(404, "E_NOT_FOUND", "unknown action")
         return JSONResponse({"state": c["state"]})
@@ -404,7 +451,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def packet_get(request):
         actor = actor_of(request, svc)
         cid = request.path_params["cid"]
-        wf._scoped(cid, actor)
+        wf.visible(cid, actor)
         p = packet_mod.build(svc, cid)
         if request.query_params.get("format") == "json":
             return JSONResponse(json.loads(json.dumps(p, default=str)))
@@ -413,7 +460,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def audit_case(request):
         actor = actor_of(request, svc)
         cid = request.path_params["cid"]
-        wf._scoped(cid, actor)
+        wf.visible(cid, actor)
         return JSONResponse({"events": st.query("SELECT seq, ts, actor, actor_type, action, entity_type, entity_id, payload, hash FROM audit_events WHERE tenant_id=? AND entity_id=? ORDER BY seq", (actor.tenant_id, cid))})
 
     def audit_export(request):
@@ -428,7 +475,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         v = st.one("SELECT * FROM vendor WHERE vendor_id=? AND tenant_id=?", (request.path_params["vid"], actor.tenant_id))
         if not v:
             raise NotFound(request.path_params["vid"])
-        return JSONResponse({"vendor": v, "cases": st.query("SELECT case_id, state, final_tier, created_at FROM cases WHERE vendor_id=?", (v["vendor_id"],)),
+        return JSONResponse({"vendor": v, "cases": st.query("SELECT case_id, state, final_tier, created_at FROM cases WHERE vendor_id=? AND tenant_id=?", (v["vendor_id"], actor.tenant_id)),
                              "claims": svc.ledger.get_claims(actor.tenant_id, v["vendor_id"], include_stale=True),
                              "stale_debt": svc.ledger.stale_debt(actor.tenant_id)})
 
@@ -459,6 +506,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def admin_kill(request):
         actor = actor_of(request, svc)
         need(actor, svc, "kill_switch")
+        need_platform(actor, svc)
         d = body_json(request)
         name = f"kill:{d['agent']}" if d.get("agent") else "kill_switch"
         st.set_flag(name, "1" if d.get("on") else "0", actor.user_id)
@@ -468,6 +516,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def policy_request(request):
         actor = actor_of(request, svc)
         need(actor, svc, "policy_activate")
+        need_platform(actor, svc)
         d = body_json(request)
         pack = d.get("pack", "")
         if not (Path(svc.settings.policy_dir) / "packs" / pack / "scoring.yaml").exists():
@@ -481,6 +530,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def policy_eval(request):
         actor = actor_of(request, svc)
         need(actor, svc, "policy_activate")
+        need_platform(actor, svc)
         a = st.get("policy_activations", "activation_id", request.path_params["aid"])
         if not a or a["tenant_id"] != actor.tenant_id:
             raise NotFound(request.path_params["aid"])
@@ -493,6 +543,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def policy_approve(request):
         actor = actor_of(request, svc)
         need(actor, svc, "policy_activate")
+        need_platform(actor, svc)
         a = st.get("policy_activations", "activation_id", request.path_params["aid"])
         if not a or a["tenant_id"] != actor.tenant_id:
             raise NotFound(request.path_params["aid"])
@@ -513,6 +564,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     def admin_sanctions_decide(request):
         actor = actor_of(request, svc)
         need(actor, svc, "admin")
+        need_platform(actor, svc)
         vid, action = request.path_params["vid"], request.path_params["action"]
         if action not in ("activate", "resolve"):
             raise ApiError(404, "E_NOT_FOUND", "unknown action")
@@ -551,6 +603,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         j = st.one("SELECT * FROM jobs WHERE job_id=? AND tenant_id=?", (request.path_params["jid"], actor.tenant_id))
         if not j:
             raise NotFound(request.path_params["jid"])
+        wf.visible(j["case_id"], actor)
         return JSONResponse(j)
 
     # ---- dev/demo helpers (only when dev auth is on): load a SYNTHETIC scenario as a new case
@@ -639,28 +692,31 @@ def build_app(svc: Services | None = None) -> Starlette:
             return JSONResponse({"error": {"code": "E_LIST_REJECTED", "message": str(e)}, "version_id": e.version_id}, status_code=422)
         return JSONResponse({**result, **apply_list_change(svc, by)})   # also on an unchanged refresh: it may unblock cases
 
-    routes = [
-        Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics)),
-        Route("/v1/cases", offload(cases_create), methods=["POST"]), Route("/v1/cases", offload(cases_list), methods=["GET"]),
-        Route("/v1/cases/{cid}", offload(case_get)), Route("/v1/cases/{cid}/documents", offload(doc_upload), methods=["POST"]),
-        Route("/v1/cases/{cid}/documents/{did}", offload(doc_get)), Route("/v1/cases/{cid}/claims", offload(claims_list)),
-        Route("/v1/cases/{cid}/gates/{gate}", offload(gate_decide), methods=["POST"]),
-        Route("/v1/cases/{cid}/screening/{sid}", offload(screening_decide), methods=["POST"]),
-        Route("/v1/cases/{cid}/findings/{fid}/disposition", offload(finding_disposition), methods=["POST"]),
-        Route("/v1/cases/{cid}/findings/{fid}/dispute", offload(finding_dispute), methods=["POST"]),
-        Route("/v1/cases/{cid}/questions/{qid}/answer", offload(question_answer), methods=["POST"]),
-        Route("/v1/cases/{cid}/actions/{action}", offload(simple_action), methods=["POST"]),
-        Route("/v1/cases/{cid}/packet", offload(packet_get)), Route("/v1/cases/{cid}/audit", offload(audit_case)),
-        Route("/v1/audit/export", offload(audit_export)), Route("/v1/vendors/{vid}/timeline", offload(vendor_timeline)), Route("/v1/kpis", offload(kpis)),
-        Route("/v1/admin/sanctions", offload(admin_sanctions)),
-        Route("/v1/admin/sanctions/{vid}/{action}", offload(admin_sanctions_decide), methods=["POST"]),
-        Route("/v1/admin/status", offload(admin_status)), Route("/v1/admin/kill-switch", offload(admin_kill), methods=["POST"]),
-        Route("/v1/admin/policy/requests", offload(policy_request), methods=["POST"]),
-        Route("/v1/admin/policy/requests/{aid}/eval", offload(policy_eval), methods=["POST"]),
-        Route("/v1/admin/policy/requests/{aid}/approve", offload(policy_approve), methods=["POST"]),
-        Route("/v1/admin/sweep", offload(sweep), methods=["POST"]), Route("/v1/admin/audit/verify", offload(audit_verify), methods=["POST"]),
-        Route("/v1/jobs/{jid}", offload(job_get)), Route("/v1/dev/scenarios", offload(dev_scenarios)), Route("/v1/dev/scenarios/{key}/load", offload(dev_load), methods=["POST"]), Route("/v1/webhooks/{source}", offload(webhook), methods=["POST"]),
-    ]
+    def secured(fn, permissions):
+        """The single route-level authorization point (table below). Record ownership and gate rules are then enforced by Workflow."""
+        def endpoint(request):
+            actor = actor_of(request, svc)
+            if permissions == ANY_GATE:
+                if not svc.policy.decides_any_gate(actor.role):
+                    raise ApiError(403, "E_ROLE", f"role '{actor.role}' decides no gate")
+            elif not any(svc.policy.role_can(actor.role, p) for p in permissions):
+                raise ApiError(403, "E_ROLE", f"role '{actor.role}' lacks permission '{' or '.join(permissions)}'")
+            return fn(request)
+        endpoint.__name__ = fn.__name__
+        return endpoint
+
+    handlers = {
+        "cases_create": cases_create, "cases_list": cases_list, "case_get": case_get, "doc_upload": doc_upload, "doc_get": doc_get,
+        "claims_list": claims_list, "gate_decide": gate_decide, "screening_decide": screening_decide, "finding_disposition": finding_disposition,
+        "finding_dispute": finding_dispute, "question_answer": question_answer, "simple_action": simple_action, "packet_get": packet_get,
+        "audit_case": audit_case, "audit_export": audit_export, "vendor_timeline": vendor_timeline, "kpis": kpis, "admin_sanctions": admin_sanctions,
+        "admin_sanctions_decide": admin_sanctions_decide, "admin_status": admin_status, "admin_kill": admin_kill, "policy_request": policy_request,
+        "policy_eval": policy_eval, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
+        "dev_scenarios": dev_scenarios, "dev_load": dev_load,
+    }
+    routes = [Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics))]
+    routes += [Route(path, offload(secured(handlers[name], perms)), methods=[method]) for method, path, name, perms in AUTHZ]
+    routes.append(Route("/v1/webhooks/{source}", offload(webhook), methods=["POST"]))      # authenticated by HMAC signature
     ui_dir = ROOT / "ui"
     if ui_dir.exists():
         routes.append(Mount("/", StaticFiles(directory=str(ui_dir), html=True), name="ui"))

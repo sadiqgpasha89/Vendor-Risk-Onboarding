@@ -1,6 +1,6 @@
 # Security configuration
 
-**Auth.** Production uses OIDC bearer tokens: set `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL` (optional), `OIDC_ALGS` (default RS256,ES256), claims `OIDC_ROLES_CLAIM`, `OIDC_TENANT_CLAIM`. Roles: analyst, approver, admin, auditor (see policy). `X-VRO-Role` selects among roles the token already holds. `VRO_DEV_AUTH=1` is rejected when `APP_ENV=prod` (the app refuses to start).
+**Auth.** Production uses OIDC bearer tokens: set `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URL` (optional), `OIDC_ALGS` (default RS256,ES256), claims `OIDC_ROLES_CLAIM`, `OIDC_TENANT_CLAIM`. Roles and permissions: [ACCESS_CONTROL.md](ACCESS_CONTROL.md). `X-VRO-Role` selects among roles the token already holds. `VRO_DEV_AUTH=1` is rejected when `APP_ENV=prod` (the app refuses to start).
 
 **Startup guard.** `production_problems()` lists unsafe settings (dev auth, no OIDC, wildcard hosts, SQLite in prod, hosted LLM without opt-in); `create_app()` raises.
 

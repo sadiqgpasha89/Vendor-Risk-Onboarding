@@ -286,7 +286,7 @@ class Rescreening(Base):
 
 
 PROD_ENV = {"APP_ENV": "prod", "VRO_DEV_AUTH": "0", "OIDC_ISSUER": "https://idp.invalid/", "OIDC_AUDIENCE": "vro", "LLM_PROVIDER": "ollama",
-            "WEBHOOK_SECRET_SANCTIONS": "s" * 32, "WEBHOOK_SECRET_PORTAL": "p" * 32, "VRO_DATABASE_URL": ""}
+            "WEBHOOK_SECRET_SANCTIONS": "s" * 32, "WEBHOOK_SECRET_PORTAL": "p" * 32, "VRO_DATABASE_URL": "", "VRO_PLATFORM_TENANT": "t_ops"}
 
 
 class ProductionStartup(unittest.TestCase):

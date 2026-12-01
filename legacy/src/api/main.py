@@ -14,7 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from src.api.legacy_guard import ensure_demo_only
 from src.config.settings import settings
+
+ensure_demo_only(settings.app_env)      # before anything else: this application is archived and must not serve real traffic
+
 from src.api.middleware.auth import verify_token, get_current_user
 from src.api.schemas.vendor import VendorCreate, VendorResponse, VendorListResponse
 from src.api.schemas.workflow import WorkflowResponse, WorkflowListResponse
