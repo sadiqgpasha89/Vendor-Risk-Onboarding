@@ -1,5 +1,7 @@
 # vro-agents - Vendor Risk Onboarding (multi-agent, BFSI)
 
+**This is the canonical application of the repository.** Root commands (`make install|test|evals|run|up`) wrap the ones below.
+
 Reference implementation of a human-in-the-loop, evidence-first vendor / third-party risk onboarding system. **Synthetic data only.** Not a compliance product; see `docs/BUILD_LOG.md` for what is and isn't verified.
 
 ## Principles
@@ -13,10 +15,11 @@ Agents: A1 intake, A2 screening, A3 tiering, A4 reader, A5-A8 specialists, A9 sy
 ## Run
 ```
 make synth      # deterministic synthetic vendors + sanctions list
-make test       # 74 tests
+make test       # unit + integration tests
 make evals      # merge-gating evaluation suite
 make demo       # all 14 scenarios via CLI
 make run        # API + UI at http://localhost:8000
+make smoke      # start the API as Docker does and drive a case through it
 ```
 UI: open `/`, pick a role (sponsor, analyst, senior_risk, aml, manager, committee, head_tprm), load a synthetic scenario, and drive the case through the gates. Dev auth token: `Authorization: Bearer dev.<user>.<role>`.
 
@@ -30,5 +33,5 @@ Port to Postgres/pgvector, Temporal, MCP; add OIDC, rate limiting, PDF/OCR inges
 
 
 ## Second pass: live LLM, Postgres, PDF/OCR, production hardening
-Start with `docs/LIVE_LLM.md` (Ollama or Google key via `.env`, then `python -m evals.live`), `docs/POSTGRES.md`, `docs/SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/RUNBOOK.md`, `docs/ARCHITECTURE.md`. Infra (unrun): `Dockerfile`, `infra/compose`, `infra/k8s`, `.github/workflows/ci.yml`.
+Start with `docs/LIVE_LLM.md` (Ollama or Google key via `.env`, then `python -m evals.live`), `docs/POSTGRES.md`, `docs/SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/RUNBOOK.md`, `docs/ARCHITECTURE.md`. Infra: `Dockerfile`, the root `docker-compose.yml`, `infra/k8s` (unapplied example). HTTP routes: `docs/API.md`.
 PDF ingestion needs `pip install -e ".[dev]"` (or `[prod]`) plus system `tesseract-ocr` and `poppler-utils` for OCR. See `docs/BUILD_LOG.md` for exactly what was and was not verified.

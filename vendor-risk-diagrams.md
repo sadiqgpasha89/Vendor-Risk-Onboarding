@@ -1,5 +1,7 @@
 # Vendor Risk Onboarding: diagrams (Mermaid)
 
+> **Update:** `vro-agents/` is now the only supported application. The `src/` platform layer described here has been archived under `legacy/` and is demo-only. See [docs/MIGRATION.md](docs/MIGRATION.md).
+
 Paste each block into https://mermaid.live (or any Mermaid viewer) and export PNG or SVG for Medium.
 
 ## 1. Architecture (vro-agents)

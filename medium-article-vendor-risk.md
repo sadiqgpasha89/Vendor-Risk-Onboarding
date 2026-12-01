@@ -1,5 +1,7 @@
 # Vendor Risk Onboarding with Agentic AI: Let the LLM Propose, Let Code Decide
 
+> **Update:** `vro-agents/` is now the only supported application. The `src/` platform layer described here has been archived under `legacy/` and is demo-only. See [docs/MIGRATION.md](docs/MIGRATION.md).
+
 ### How an evidence-first, human-gated multi-agent system handles sanctions screening, SOC 2 review and tiering, and why the model never gets to approve anything.
 
 A bank does not buy software from a vendor. It lends the vendor a piece of its own risk.

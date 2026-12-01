@@ -66,7 +66,11 @@ def scanned_pdf(pages: list[str], *, noise: float = 0.0, blur: float = 0.0, dpi:
 def with_js(pdf: bytes, js: str = "app.alert('hi');") -> bytes:
     from pypdf import PdfReader, PdfWriter
     w = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf)))
-    w.add_js(js)
+    if hasattr(w, "add_open_action"):                      # pypdf >= 6/7 (add_js was removed in 7.0)
+        from pypdf.actions import JavaScript
+        w.add_open_action(JavaScript(js))
+    else:
+        w.add_js(js)
     out = io.BytesIO(); w.write(out)
     return out.getvalue()
 

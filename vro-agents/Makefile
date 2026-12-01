@@ -1,7 +1,7 @@
 PY ?= python3
 export PYTHONPATH := .
 
-.PHONY: help synth test evals evals-live evals-live-dry contracts run demo lint ci
+.PHONY: help synth test evals evals-live evals-live-dry contracts run demo lint ci smoke
 
 help:
 	@echo "make synth      generate synthetic data (deterministic)"
@@ -13,6 +13,7 @@ help:
 	@echo "make run        API + UI on http://localhost:8000"
 	@echo "make demo       run every synthetic scenario from the CLI"
 	@echo "make ci         what CI runs"
+	@echo "make smoke      start the API as Docker does and drive a case through it"
 
 synth:
 	$(PY) -m tools.synth.generate
@@ -40,6 +41,9 @@ demo: synth
 
 lint:
 	-ruff check vro tests evals tools
+
+smoke: synth
+	$(PY) -m tools.smoke --serve
 
 ci: synth contracts test evals evals-live-dry
 	$(PY) -m tools.export_contracts --check

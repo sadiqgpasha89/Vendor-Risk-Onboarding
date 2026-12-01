@@ -1,268 +1,61 @@
-# Vendor Risk Onboarding - LangGraph Multi-Agent Solution
+# Vendor Risk Onboarding
 
 🌐 **Live page (use case walkthrough): [https://sadiqgpasha89.github.io/Vendor-Risk-Onboarding/](https://sadiqgpasha89.github.io/Vendor-Risk-Onboarding/)**
 
-A production-ready, enterprise-grade vendor risk onboarding platform built with LangGraph, featuring multi-agent orchestration, comprehensive LLMOps infrastructure, and support for 10+ concurrent users.
+Human-in-the-loop, evidence-first vendor / third-party risk onboarding for regulated institutions. Agents propose; deterministic code and
+authorised humans decide.
 
-## 🏗️ Architecture Overview
+**One application is canonical: [`vro-agents/`](vro-agents/).** It is the only supported API, UI, workflow, data model and security model. The
+earlier FastAPI/LangGraph platform is archived, demo-only, in [`legacy/`](legacy/). See the [migration note](docs/MIGRATION.md).
 
-### Multi-Agent System
-- **Document Ingestion Agent**: Processes vendor documents (compliance reports, financial statements, etc.)
-- **KYC Agent**: Performs Know-Your-Customer validation
-- **Risk Assessment Agent**: Evaluates vendor risk profile
-- **Compliance Agent**: Checks regulatory requirements
-- **Orchestrator Agent**: Coordinates all agents and maintains workflow state
-- **Report Generation Agent**: Creates audit-ready compliance reports
+> Reference implementation tested with synthetic data. It is not a compliance product; [BUILD_LOG](vro-agents/docs/BUILD_LOG.md) and the open
+> [issues](https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/issues) say what is not yet verified.
 
-### LLMOps Components
-- **Model Registry**: Version management for LLM configurations
-- **Prompt Management**: Centralized prompt storage with versioning
-- **Evaluation Framework**: Automated assessment of agent outputs
-- **Monitoring & Logging**: Real-time performance tracking
-- **Configuration Management**: Environment-based configurations
-- **CI/CD Pipeline**: Automated testing and deployment
+## Quick start
 
-## 🚀 Quick Start
-
-### Prerequisites
-- Python 3.10+
-- Docker & Docker Compose
-- PostgreSQL (or use Docker Compose)
-- OpenAI API key (or compatible LLM)
-
-### Installation
+All commands run from the repository root.
 
 ```bash
-# Clone and setup
-cd vendor-risk-onboarding
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-pip install -r requirements.txt
-
-# Setup environment
-cp .env.example .env
-# Edit .env with your configuration
-
-# Initialize database
-make db-init
-
-# Run application
-make run
+make install     # creates .venv and installs the app with dev and prod extras (Python 3.11+)
+make test        # unit and integration tests
+make evals       # evaluation suite with merge gates
+make run         # API + UI at http://localhost:8000 (SQLite, offline rules provider)
 ```
 
-### Docker Deployment
+With Docker (API + PostgreSQL/pgvector + Redis, bound to 127.0.0.1):
 
 ```bash
-docker-compose up -d
+make up          # build and start, waits until healthy
+make smoke-up    # end-to-end check against the running stack
+make down
 ```
 
-## 📁 Project Structure
+`make smoke` runs the same check without Docker, against a local process started with the Dockerfile's command.
 
-```
-vendor-risk-onboarding/
-├── src/
-│   ├── agents/                          # LangGraph agent definitions
-│   │   ├── __init__.py
-│   │   ├── orchestrator.py             # Main workflow orchestrator
-│   │   ├── document_processor.py        # Document ingestion agent
-│   │   ├── kyc_validator.py            # KYC validation agent
-│   │   ├── risk_assessor.py            # Risk assessment agent
-│   │   ├── compliance_checker.py        # Compliance agent
-│   │   └── report_generator.py          # Report generation agent
-│   │
-│   ├── llmops/
-│   │   ├── __init__.py
-│   │   ├── model_registry.py            # LLM model management
-│   │   ├── prompt_manager.py            # Prompt versioning & management
-│   │   ├── evaluator.py                 # Evaluation framework
-│   │   ├── monitoring.py                # Logging & monitoring
-│   │   ├── tracer.py                    # LangSmith integration
-│   │   └── config.py                    # LLMOps configuration
-│   │
-│   ├── models/
-│   │   ├── __init__.py
-│   │   ├── llm_models.py                # LLM instantiation
-│   │   └── embeddings.py                # Embedding models
-│   │
-│   ├── db/
-│   │   ├── __init__.py
-│   │   ├── connection.py                # Database connection
-│   │   ├── models.py                    # SQLAlchemy models
-│   │   ├── repository.py                # Repository pattern
-│   │   └── migrations/                  # Alembic migrations
-│   │
-│   ├── api/
-│   │   ├── __init__.py
-│   │   ├── main.py                      # FastAPI app
-│   │   ├── routes/
-│   │   │   ├── vendors.py               # Vendor endpoints
-│   │   │   ├── workflows.py             # Workflow management
-│   │   │   ├── evaluations.py           # Evaluation endpoints
-│   │   │   └── monitoring.py            # Monitoring endpoints
-│   │   ├── middleware/
-│   │   │   ├── auth.py                  # Authentication
-│   │   │   ├── rate_limit.py            # Rate limiting
-│   │   │   └── telemetry.py             # Request tracking
-│   │   └── schemas/
-│   │       ├── vendor.py
-│   │       ├── workflow.py
-│   │       └── evaluation.py
-│   │
-│   ├── config/
-│   │   ├── __init__.py
-│   │   ├── settings.py                  # Pydantic settings
-│   │   ├── llmops_config.yaml           # LLMOps configuration
-│   │   └── prompts/                     # Prompt templates
-│   │
-│   ├── schemas/
-│   │   ├── __init__.py
-│   │   ├── vendor.py
-│   │   ├── assessment.py
-│   │   ├── document.py
-│   │   └── workflow.py
-│   │
-│   ├── utils/
-│   │   ├── __init__.py
-│   │   ├── document_parser.py           # Document processing
-│   │   ├── validators.py                # Validation utilities
-│   │   └── formatters.py                # Output formatting
-│   │
-│   └── __init__.py
-│
-├── tests/
-│   ├── __init__.py
-│   ├── unit/
-│   │   ├── agents/
-│   │   ├── llmops/
-│   │   └── api/
-│   ├── integration/
-│   │   ├── test_workflows.py
-│   │   └── test_api.py
-│   ├── conftest.py
-│   └── fixtures/
-│       └── sample_data.py
-│
-├── evals/
-│   ├── __init__.py
-│   ├── criteria.py                      # Evaluation criteria definitions
-│   ├── datasets.py                      # Test datasets
-│   ├── run_evals.py                     # Evaluation runner
-│   └── results/                         # Evaluation results
-│
-├── workflows/
-│   ├── vendor_onboarding.yaml           # Workflow definitions
-│   └── risk_assessment.yaml
-│
-├── docker/
-│   ├── Dockerfile
-│   ├── Dockerfile.worker
-│   └── docker-compose.override.yml
-│
-├── docs/
-│   ├── architecture.md
-│   ├── api_guide.md
-│   ├── llmops_guide.md
-│   ├── deployment.md
-│   └── adr/                             # Architecture Decision Records
-│
-├── notebooks/
-│   ├── exploration.ipynb
-│   ├── model_testing.ipynb
-│   └── prompt_optimization.ipynb
-│
-├── .github/
-│   └── workflows/
-│       ├── test.yml
-│       ├── lint.yml
-│       └── deploy.yml
-│
-├── requirements.txt
-├── requirements-dev.txt
-├── docker-compose.yml
-├── .env.example
-├── .dockerignore
-├── .gitignore
-├── Makefile
-├── pytest.ini
-└── pyproject.toml
-```
+PDF OCR needs the system packages `tesseract-ocr` and `poppler-utils`.
 
-## 🤖 Supported LLM Providers
+Open `/`, pick a role, load a synthetic scenario and drive the case through the gates. Development tokens look like
+`Authorization: Bearer dev.<user>.<role>[.<tenant>]` and are refused outside local development.
 
-- OpenAI (GPT-4, GPT-3.5-turbo)
-- Azure OpenAI
-- Anthropic Claude
-- Open-source: Ollama, LLaMA, Mistral
+## Workflow
 
-## 📊 Features
+`NEW → INTAKE_REVIEW (G0) → SCREENING (G1) → TIERING (G2) → DUE_DILIGENCE → ASSESSMENT → VERIFICATION → HUMAN_REVIEW (G3) → CONTRACTING →
+FINAL_APPROVAL (G4) → ONBOARDED → MONITORING`, plus `ON_HOLD`, `REJECTED` and `OFFBOARDING`. No path approves a vendor automatically.
 
-- ✅ Multi-agent orchestration with state management
-- ✅ Document processing & OCR support
-- ✅ Real-time monitoring & tracing
-- ✅ Evaluation framework with custom metrics
-- ✅ Prompt versioning & A/B testing
-- ✅ PostgreSQL persistence layer
-- ✅ REST API with FastAPI
-- ✅ Role-based access control (RBAC)
-- ✅ Audit logging for compliance
-- ✅ Scalable to 10+ concurrent users
-- ✅ Docker deployment ready
+## Repository layout
 
-## 📈 Performance & Scalability
+| Path | Contents |
+|---|---|
+| `vro-agents/` | **Canonical application**: API, UI, workflow, policy packs, migrations, tests, evals, Dockerfile, Kubernetes example |
+| `docker-compose.yml`, `Makefile` | Root entry points for the canonical application |
+| `docs/` | Migration and deprecation notes |
+| `legacy/` | Archived FastAPI/LangGraph application. Demo only |
+| `index.html`, `site/`, `*.md`, `*.png` | Project web page and article |
 
-- **Concurrent Users**: 10-100+ with horizontal scaling
-- **Response Time**: <5s average (including LLM calls)
-- **Database**: PostgreSQL with connection pooling
-- **Caching**: Redis for prompt/model caching
-- **Async Processing**: Celery for background jobs
+## Documentation
 
-## 🔐 Security
-
-- JWT-based authentication
-- Rate limiting per user/endpoint
-- Input validation & sanitization
-- Encrypted sensitive data storage
-- Audit trails for compliance
-- OWASP compliance
-
-## 📚 Documentation
-
-See the [docs/](docs/) directory for detailed guides on:
-- Architecture and design patterns
-- API reference
-- LLMOps configuration and best practices
-- Deployment strategies
-- Contributing guidelines
-
-## 🧪 Testing
-
-```bash
-# Run all tests
-make test
-
-# Run with coverage
-make test-coverage
-
-# Run evaluations
-make evals
-```
-
-## 🚀 Deployment
-
-See [docs/deployment.md](docs/deployment.md) for:
-- Kubernetes deployment
-- AWS/Azure/GCP setup
-- CI/CD pipeline configuration
-- Monitoring & alerting setup
-
-## 📝 License
-
-MIT
-
-## 🤝 Contributing
-
-See CONTRIBUTING.md for guidelines.
-
-## 📞 Support
-
-For issues and questions, please open a GitHub issue or contact the team.
+- [API reference](vro-agents/docs/API.md)
+- [Architecture](vro-agents/docs/ARCHITECTURE.md) and [decision records](vro-agents/docs/adr/)
+- [Security model](vro-agents/docs/SECURITY.md) and [threat model](vro-agents/docs/THREAT_MODEL.md)
+- [PostgreSQL](vro-agents/docs/POSTGRES.md), [runbook](vro-agents/docs/RUNBOOK.md), [live LLM](vro-agents/docs/LIVE_LLM.md)
+- Configuration: copy [`vro-agents/.env.example`](vro-agents/.env.example) to `vro-agents/.env`
