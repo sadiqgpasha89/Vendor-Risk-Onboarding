@@ -125,6 +125,12 @@ jobs:
           if docker run --rm -e VRO_SANCTIONS_PROFILE=demo vro-agents:local python -c "from vro.api import create_app; create_app()" > out.txt 2>&1; then
             echo "started in production without configuration"; exit 1; fi
           grep -q "refusing to start" out.txt
+      - name: Production refuses SQLite and a database without row-level security
+        run: |
+          for env in "" "-e VRO_DATABASE_URL=postgresql://a@db/vro"; do
+            if docker run --rm $env vro-agents:local python -c "from vro.api import create_app; create_app()" > out.txt 2>&1; then exit 1; fi
+            grep -qE "SQLite is only|VRO_PG_RLS must be 1" out.txt || { cat out.txt; exit 1; }
+          done
       - name: Scan the image
         uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
         with: {image: "vro-agents:local", fail-build: true, severity-cutoff: high, only-fixed: true, output-format: table}

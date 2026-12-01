@@ -14,7 +14,8 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SERVICE_TESTS = {"VRO_TEST_DATABASE_URL": ("tests.test_store_pg.PgConformance", "tests.test_store_pg.PgEndToEnd"),
+SERVICE_TESTS = {"VRO_TEST_DATABASE_URL": ("tests.test_store_pg.PgConformance", "tests.test_store_pg.PgEndToEnd",
+                                          "tests.test_pg_rls."),
                  "VRO_TEST_REDIS_URL": ("tests.test_redis.",)}
 
 

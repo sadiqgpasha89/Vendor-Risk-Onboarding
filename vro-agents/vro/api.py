@@ -32,6 +32,7 @@ from .llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
 from .jobs import JobRunner
 from .models import GateDecision
 from .obs import Histogram, init_tracing, log, setup_logging, span
+from .store import make_store
 from .security import AuthError, OidcVerifier, RateLimiter, make_limiter, production_problems
 from .policy import PolicyError
 from .relist import apply_list_change
@@ -235,6 +236,9 @@ def build_app(svc: Services | None = None) -> Starlette:
     jobs = JobRunner(st, svc.settings.job_workers)
     svc.jobs = jobs
 
+    isolation_cache: list = [float("-inf"), []]
+    prod = is_production(svc.settings.app_env)
+
     def idem(request: Request, actor: Actor):
         k = request.headers.get("idempotency-key")
         if not k:
@@ -285,6 +289,17 @@ def build_app(svc: Services | None = None) -> Starlette:
         except Exception as e:  # noqa: BLE001
             log("not_ready", logging.ERROR, error=type(e).__name__)
             return jerr(503, "E_NOT_READY", "database unavailable")
+        if prod:
+            at, problems = isolation_cache
+            if time.monotonic() - at > 30:                     # catalog queries: cheap, but not on every probe
+                try:
+                    problems = st.preflight(svc.settings.pg_app_role)
+                except Exception as e:  # noqa: BLE001
+                    problems = [f"preflight failed: {type(e).__name__}"]
+                isolation_cache[:] = [time.monotonic(), problems]
+            if problems:
+                log("not_ready", logging.CRITICAL, isolation_problems=problems)
+                return jerr(503, "E_NOT_READY", "database tenant isolation is not verified")
         verified = st.get("flags", "name", "audit_chain_ok")
         open_breakers = [getattr(p, "name", str(i)) for i, (p, b) in enumerate(zip(svc.gateway.providers, svc.gateway.breakers)) if b.state == "open"]
         screening_ok = svc.sanctions.health()["ok"]
@@ -722,7 +737,6 @@ def build_app(svc: Services | None = None) -> Starlette:
         routes.append(Mount("/", StaticFiles(directory=str(ui_dir), html=True), name="ui"))
 
     allowed_hosts = {h.strip().lower() for h in svc.settings.allowed_hosts.split(",") if h.strip()}
-    prod = is_production(svc.settings.app_env)
 
     class Middleware(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
@@ -797,6 +811,16 @@ def _frozen() -> bool:
     return util._NOW_OVERRIDE is not None
 
 
+def _verified_services(settings: Settings) -> Services:
+    """Check the database BEFORE anything reads or writes through it."""
+    store = make_store(settings)
+    problems = store.preflight(settings.pg_app_role)
+    if problems:
+        store.close()
+        raise RuntimeError("refusing to start; the database does not enforce tenant isolation:\n  - " + "\n  - ".join(problems))
+    return Services(settings, store=store)
+
+
 def create_app() -> Starlette:
     settings = Settings()
     setup_logging(settings.log_level)
@@ -804,7 +828,7 @@ def create_app() -> Starlette:
     if problems:                                   # refuse to start insecurely rather than warn and serve
         raise RuntimeError("refusing to start; fix configuration:\n  - " + "\n  - ".join(problems))
     init_tracing(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", ""))
-    svc = Services(settings)
+    svc = Services(settings) if not is_production(settings.app_env) else _verified_services(settings)
     if is_production(settings.app_env):                # fail closed: a production API never serves without a valid, current list
         health = svc.sanctions.health()
         if not health["ok"]:

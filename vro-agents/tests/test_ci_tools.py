@@ -26,7 +26,8 @@ class AuditExceptions(unittest.TestCase):
 
 class ServiceGate(unittest.TestCase):
     ENV = {"VRO_TEST_DATABASE_URL": "x", "VRO_TEST_REDIS_URL": "y"}
-    PASSED = ["tests.test_store_pg.PgConformance.test_a", "tests.test_store_pg.PgEndToEnd.test_b", "tests.test_redis.SharedRateLimit.test_c"]
+    PASSED = ["tests.test_store_pg.PgConformance.test_a", "tests.test_store_pg.PgEndToEnd.test_b", "tests.test_redis.SharedRateLimit.test_c",
+              "tests.test_pg_rls.Isolation.test_d"]
 
     def test_clean_run_has_no_problems(self):
         self.assertEqual(gate_problems(self.PASSED, [], self.ENV), [])

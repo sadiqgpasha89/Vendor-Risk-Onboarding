@@ -25,9 +25,26 @@ kind: Secret
 metadata: {name: vro-secrets}
 type: Opaque
 stringData:
-  VRO_DATABASE_URL: postgresql://vro_app:CHANGE_ME@postgres:5432/vro
-  VRO_DATABASE_URL_ADMIN: postgresql://vro_admin:CHANGE_ME@postgres:5432/vro
+  VRO_DATABASE_URL: postgresql://vro_api:CHANGE_ME@postgres:5432/vro          # member of vro_app only (docs/POSTGRES.md)
+  VRO_DATABASE_URL_ADMIN: postgresql://vro_audit:CHANGE_ME@postgres:5432/vro  # member of vro_system: audit verification, not the owner
   REDIS_URL: redis://redis:6379/0
+---
+# Run before every rollout. Only this job holds the owner credential (secret vro-migrate).
+apiVersion: batch/v1
+kind: Job
+metadata: {name: vro-db-migrate}
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: migrate
+          image: registry.example.com/vro-agents:0.2.0
+          command: ["python", "-m", "vro.cli", "db", "migrate"]
+          envFrom: [{configMapRef: {name: vro-config}}, {secretRef: {name: vro-migrate}}]   # VRO_DATABASE_URL_ADMIN = owner DSN
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
 ---
 apiVersion: apps/v1
 kind: Deployment

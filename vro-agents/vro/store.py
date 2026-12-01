@@ -260,6 +260,8 @@ def make_store(settings) -> "Store":
     """VRO_DATABASE_URL set -> PostgreSQL (pgvector); otherwise SQLite at VRO_DB_PATH."""
     if getattr(settings, "database_url", ""):
         from .store_pg import PgStore
+        from .config import is_production
+        # production never migrates from the API process: `python -m vro.cli db migrate` runs as the separate owner role
         return PgStore(settings.database_url, rls=settings.pg_rls, embed_dim=settings.embed_dim, admin_dsn=settings.database_url_admin or None,
-                       max_size=settings.pg_pool_max, schema=settings.pg_schema or None)
+                       max_size=settings.pg_pool_max, schema=settings.pg_schema or None, migrate=not is_production(settings.app_env))
     return Store(settings.db_path)
