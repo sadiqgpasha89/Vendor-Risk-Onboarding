@@ -74,6 +74,9 @@ AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("GET", "/v1/cases/{cid}", "case_get", VIEW),
     ("POST", "/v1/cases/{cid}/documents", "doc_upload", ("upload",)),
     ("GET", "/v1/cases/{cid}/documents/{did}", "doc_get", VIEW),
+    ("GET", "/v1/cases/{cid}/documents/{did}/original", "doc_original", ("document_download",)),
+    ("POST", "/v1/cases/{cid}/documents/{did}/delete", "doc_delete", ("document_delete",)),
+    ("POST", "/v1/cases/{cid}/evidence-waivers", "evidence_waive", ("evidence_waive",)),
     ("GET", "/v1/cases/{cid}/claims", "claims_list", VIEW),
     ("POST", "/v1/cases/{cid}/gates/{gate}", "gate_decide", ANY_GATE),
     ("POST", "/v1/cases/{cid}/screening/{sid}", "screening_decide", ("gate:G1",)),
@@ -226,7 +229,13 @@ def offload(fn):
     """Run a blocking handler in a worker thread so database and model calls never stall the event loop (health checks, other users)."""
     async def endpoint(request: Request):
         if request.method in ("POST", "PUT", "PATCH"):
-            request.state.raw = await request.body()
+            chunks, size = [], 0
+            async for chunk in request.stream():                   # enforce the limit while receiving: Content-Length may be absent
+                size += len(chunk)
+                if size > MAX_BODY:
+                    return jerr(413, "E_SIZE", "request body too large", getattr(request.state, "trace", ""))
+                chunks.append(chunk)
+            request.state.raw = b"".join(chunks)
         return await anyio.to_thread.run_sync(fn, request)
     endpoint.__name__ = getattr(fn, "__name__", "endpoint")
     return endpoint
@@ -238,7 +247,8 @@ def build_app(svc: Services | None = None) -> Starlette:
     st, wf = svc.store, C.wf
     svc.auth = Auth(svc)
     jobs = svc.jobs
-    embedded = Worker(jobs, build_handlers(svc, wf), concurrency=svc.settings.job_embedded_workers) if svc.settings.job_embedded_workers else None
+    embedded = (Worker(jobs, build_handlers(svc, wf), concurrency=svc.settings.job_embedded_workers,
+                       limits={"document": svc.settings.job_document_concurrency}) if svc.settings.job_embedded_workers else None)
     if embedded:
         embedded.start()
 
@@ -264,7 +274,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         a = st.one("SELECT * FROM assessments WHERE case_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (case_id,))
         timeline = q("SELECT seq, ts, actor, actor_type, action, payload FROM audit_events WHERE entity_id=? OR (entity_type='document' AND payload LIKE ?) ORDER BY seq",
                      (case_id, f'%{c["vendor_id"]}%'))
-        docs = q("SELECT doc_id, doc_type, filename, sha256, quarantine_status, hidden_text_flag, injection_flags, page_count, uploaded_by, uploaded_at, supersedes_doc_id, processed "
+        docs = q("SELECT doc_id, doc_type, filename, sha256, quarantine_status, status_reason, hidden_text_flag, injection_flags, page_count, uploaded_by, uploaded_at, supersedes_doc_id, processed "
                  "FROM documents WHERE vendor_id=? AND tenant_id=? ORDER BY uploaded_at", (c["vendor_id"], actor.tenant_id))
         plan = svc.case_plan(case_id)
         return {
@@ -272,6 +282,7 @@ def build_app(svc: Services | None = None) -> Starlette:
                                        "hold_reason", "conditional_expires", "created_at", "updated_at", "jurisdictions", "intake", "context")},
             "tasks": tasks, "assessment": a, "documents": docs,
             "missing_docs": wf.missing_docs(c) if c["state"] not in ("NEW",) else [],
+            "evidence_blockers": wf.evidence_blockers(c) if c["state"] not in ("NEW", "INTAKE_REVIEW", "REJECTED", "CLOSED") else [],
             "plan": plan, "screening": q("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NULL ORDER BY score DESC", (case_id,)),
             "screening_history": q("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NOT NULL ORDER BY superseded_at DESC", (case_id,)),
             "findings": q("SELECT * FROM findings WHERE case_id=? AND status='OPEN' ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END", (case_id,)),
@@ -391,8 +402,9 @@ def build_app(svc: Services | None = None) -> Starlette:
         else:
             data = raw_body(request)
             name, dtype = request.headers.get("x-filename", "upload.bin"), request.headers.get("x-doc-type")
-        r = wf.upload_document(actor, cid, Path(name).name, data, dtype)
-        return JSONResponse(r, status_code=201 if r.get("doc_id") else 422)
+        r = wf.upload_document(actor, cid, name, data, dtype)          # the name is validated, never used as a path
+        code = {None: 422, "PENDING": 202, "FAILED": 503}.get(r["status"] if r.get("doc_id") else None, 201)
+        return JSONResponse(r, status_code=code)
 
     def doc_get(request):
         actor = actor_of(request, svc)
@@ -403,8 +415,32 @@ def build_app(svc: Services | None = None) -> Starlette:
         claims = []
         for e in st.query("SELECT e.page, e.quote, e.claim_id, c.statement, c.status FROM claim_evidence e JOIN claims c ON c.claim_id=e.claim_id WHERE e.doc_id=?", (d["doc_id"],)):
             claims.append(e)
-        return JSONResponse({"doc": {k: d[k] for k in ("doc_id", "doc_type", "filename", "sha256", "quarantine_status", "hidden_text_flag", "injection_flags", "page_count", "uploaded_at")},
+        return JSONResponse({"doc": {k: d[k] for k in ("doc_id", "doc_type", "filename", "sha256", "size", "quarantine_status", "status_reason", "hidden_text_flag",
+                                                       "injection_flags", "page_count", "uploaded_by", "uploaded_at", "processed_at")},
                              "pages": (d["clean_text"] or "").split("\f") if d["clean_text"] else [], "citations": claims})
+
+    def doc_original(request):
+        actor = actor_of(request, svc)
+        c = wf.visible(request.path_params["cid"], actor)
+        d = st.one("SELECT * FROM documents WHERE doc_id=? AND vendor_id=? AND tenant_id=?", (request.path_params["did"], c["vendor_id"], actor.tenant_id))
+        if not d or not d["storage_key"]:
+            raise NotFound(request.path_params["did"])
+        if d["quarantine_status"] in ("QUARANTINED", "PENDING"):
+            raise ApiError(409, "E_QUARANTINE", "quarantined and unscanned files cannot be downloaded")
+        data = svc.blobs.get(actor.tenant_id, d["storage_key"], d["sha256"])
+        st.audit(actor.tenant_id, actor.user_id, "human", "DOCUMENT_DOWNLOADED", "document", d["doc_id"], {})
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", d["filename"])
+        return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+    def doc_delete(request):
+        actor = actor_of(request, svc)
+        return JSONResponse(wf.delete_document(actor, request.path_params["cid"], request.path_params["did"], str(body_json(request).get("rationale", ""))))
+
+    def evidence_waive(request):
+        actor = actor_of(request, svc)
+        d = body_json(request)
+        return JSONResponse(wf.waive_evidence(actor, request.path_params["cid"], str(d.get("rationale", "")), d.get("doc_type"), d.get("doc_id"),
+                                              d.get("expires_at")), status_code=201)
 
     def claims_list(request):
         actor = actor_of(request, svc)
@@ -727,7 +763,7 @@ def build_app(svc: Services | None = None) -> Starlette:
             tenant = d.get("tenant_id", "t_demo")
             st.set_tenant(tenant)
             data = base64.b64decode(d["content_base64"])
-            r = wf.upload_document(Actor("vendor-portal", "analyst", tenant), d["case_id"], Path(d["filename"]).name, data)
+            r = wf.upload_document(Actor("vendor-portal", "analyst", tenant), d["case_id"], str(d["filename"]), data)
             return JSONResponse(r)
         raise ApiError(404, "E_SOURCE", "unhandled source")
 
@@ -764,6 +800,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         "audit_case": audit_case, "audit_export": audit_export, "vendor_timeline": vendor_timeline, "kpis": kpis, "admin_sanctions": admin_sanctions,
         "admin_sanctions_decide": admin_sanctions_decide, "admin_status": admin_status, "admin_kill": admin_kill, "policy_request": policy_request,
         "policy_eval": policy_eval, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
+        "doc_original": doc_original, "doc_delete": doc_delete, "evidence_waive": evidence_waive,
         "dev_scenarios": dev_scenarios, "dev_load": dev_load, "admin_jobs": admin_jobs, "admin_job_retry": admin_job_retry,
     }
     routes = [Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics))]
@@ -843,6 +880,7 @@ def build_app(svc: Services | None = None) -> Starlette:
     app = Starlette(routes=routes, lifespan=lifespan)
     app.add_middleware(Middleware)
     app.state.svc = svc
+    app.state.embedded_worker = embedded
     app.state.ctx = C
     return app
 

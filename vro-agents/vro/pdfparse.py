@@ -82,7 +82,7 @@ def parse_pdf(data: bytes, cfg: dict | None = None, injection_patterns: list | N
     if "error" in out:
         err = out["error"]
         status = "UNSUPPORTED_PARSER" if err in ("no_parser", "needs_ocr") else "REJECTED"
-        return PdfResult(False, status, ERRORS.get(err, "PDF parsing failed"))
+        return PdfResult(False, status, ERRORS.get(err, "PDF parsing failed"), meta={"error_code": err})
     pages = out["pages"]
     texts = [p["text"] for p in pages]
     if not any(t.strip() for t in texts):

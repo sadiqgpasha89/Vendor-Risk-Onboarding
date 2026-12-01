@@ -160,6 +160,15 @@ function nextStepPanel(v, reload) {
   if (blocked && st === "SCREENING") {
     return box("Screening is blocked", h("div", { class: "danger-box" }, blocked.join("; ")), h("p", { class: "small" }, "An administrator must restore a valid, current sanctions list. Nothing can be approved until then."));
   }
+  const blockers = v.evidence_blockers || [];
+  if (st === "FINAL_APPROVAL" && blockers.length) {
+    const may = ["senior_analyst", "senior_risk", "committee"].includes(S.role);
+    return box(`Evidence blocks final approval (${blockers.length})`, blockers.map((b) => h("div", { class: "finding" }, h("div", {}, b.detail),
+      b.kind === "pending" ? null : btn("Waive", "", async () => { const m = await modal("Waive evidence", [{ name: "rationale", label: "Rationale (min 15 chars)", type: "textarea" }], "Waive", true); if (!m) return null;
+        return act(() => api("POST", `/v1/cases/${cid}/evidence-waivers`, { doc_type: b.doc_type, doc_id: b.doc_id, rationale: m.rationale }), "Waived"); }, !may))),
+      may ? null : h("p", { class: "small muted" }, `You are ${S.role}. A senior analyst, senior risk or committee member can waive.`),
+      st === "FINAL_APPROVAL" ? h("div", { class: "row" }, btn("Reject vendor", "danger", async () => { const m = await modal("Reject", [{ name: "rationale", label: "Rationale", type: "textarea" }], "Reject", true); if (!m) return null; return act(() => api("POST", `/v1/cases/${cid}/gates/G4`, { decision: "REJECT", rationale: m.rationale }), "Rejected"); }, !canDecide(v, "G4"))) : null);
+  }
   const open = v.screening.filter((s) => s.auto_disposition === "POTENTIAL_MATCH" && !s.human_disposition);
   if (st === "HUMAN_SCREEN_REVIEW" || (open.length && st !== "SCREENING" && st !== "REJECTED")) {
     return box(`G1: Sanctions review (${open.length} open)`, h("p", { class: "small muted" }, "Only an AML officer can clear or confirm a match. The system recommendation is shown for triage only and never clears anything."),
@@ -233,10 +242,11 @@ function documentsTab(v, reload) {
     }
     reload();
   };
-  return h("div", {}, h("div", { class: "card" }, h("h2", {}, "Upload evidence"), h("p", { class: "small muted" }, "TXT, MD, HTML, DOCX, CSV are parsed. PDF parsing is not enabled in this build. Files are quarantined, scanned for hidden or instruction-like text, and treated as untrusted data."),
+  return h("div", {}, h("div", { class: "card" }, h("h2", {}, "Upload evidence"), h("p", { class: "small muted" }, "PDF, DOCX, HTML, TXT, MD and CSV are accepted. Files are checked, scanned and parsed in the background, and treated as untrusted data."),
     h("div", { class: "row" }, inp, h("button", { class: "primary", onclick: up }, "Upload")), v.missing_docs.length ? h("p", { class: "warn" }, "Missing: " + v.missing_docs.join(", ")) : null),
     h("div", { class: "card" }, h("h2", {}, "Documents"), v.documents.length ? h("table", {}, h("thead", {}, h("tr", {}, ["File", "Type", "Status", "Flags", "Uploaded", ""].map((x) => h("th", {}, x)))), h("tbody", {}, v.documents.map((d) => h("tr", {},
-      h("td", {}, d.filename, d.supersedes_doc_id ? h("div", { class: "small muted" }, "supersedes an earlier version") : null), h("td", {}, d.doc_type), h("td", {}, badge(d.quarantine_status)),
+      h("td", {}, d.filename, d.supersedes_doc_id ? h("div", { class: "small muted" }, "supersedes an earlier version") : null), h("td", {}, d.doc_type),
+      h("td", {}, badge(d.quarantine_status), d.status_reason ? h("div", { class: "small muted" }, d.status_reason) : null),
       h("td", {}, (d.injection_flags || []).length ? badge("embedded instructions: " + d.injection_flags.map((x) => x.kind).join(", "), "sev-HIGH") : d.hidden_text_flag ? badge("hidden text", "sev-MEDIUM") : "-"),
       h("td", { class: "small" }, fmt(d.uploaded_at) + " " + d.uploaded_by), h("td", {}, d.quarantine_status === "ACCEPTED" ? h("a", { href: `#/doc/${cid}/${d.doc_id}` }, "View") : null))))) : h("p", { class: "muted" }, "No documents yet.")));
 }
@@ -299,13 +309,15 @@ function timelineTab(v) {
 // With a job queue a worker moves the case on: while it is in an automated stage, re-render when it changes.
 function followProgress(v, hash) {
   const c = v.case, open = v.tasks.some((t) => t.status === "OPEN");
-  const automated = ["NEW", "INTAKE_REVIEW", "SCREENING", "TIERING", "ASSESSMENT", "VERIFICATION"].includes(c.state) && !open && !c.context.screening_blocked;
+  const automated = (["NEW", "INTAKE_REVIEW", "SCREENING", "TIERING", "ASSESSMENT", "VERIFICATION"].includes(c.state) && !open && !c.context.screening_blocked)
+    || v.documents.some((d) => d.quarantine_status === "PENDING");
   if (!automated) return;
   setTimeout(async () => {
     if (location.hash !== hash) return;
     try {
       const next = await api("GET", "/v1/cases/" + c.case_id);
-      if (next.case.state !== c.state || next.tasks.length !== v.tasks.length) return render();
+      const docs = (x) => x.documents.map((d) => d.quarantine_status).join();
+      if (next.case.state !== c.state || next.tasks.length !== v.tasks.length || docs(next) !== docs(v)) return render();
     } catch (e) { return; }
     followProgress(v, hash);
   }, 2500);

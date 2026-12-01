@@ -85,7 +85,7 @@ class Processes(PgBase):
             import base64
             for name, data in docs.items():
                 body = {"filename": name, "content_base64": base64.b64encode(data).decode()}
-                self.assertEqual(self.replicas[1][1].post(f"/v1/cases/{cid}/documents", json_body=body, token=f"dev.a.analyst.{tenant}").status_code, 201)
+                self.assertEqual(self.replicas[1][1].post(f"/v1/cases/{cid}/documents", json_body=body, token=f"dev.a.analyst.{tenant}").status_code, 202)
         return cid
 
     def confirm_tier(self, tenant, cid):
@@ -136,7 +136,7 @@ class Processes(PgBase):
         import base64
         for name, data in load("clean_t2")[2].items():
             body = {"filename": name, "content_base64": base64.b64encode(data).decode()}
-            self.assertEqual(self.replicas[1][1].post(f"/v1/cases/{cid}/documents", json_body=body, token=f"dev.a.analyst.{tenant}").status_code, 201)
+            self.assertEqual(self.replicas[1][1].post(f"/v1/cases/{cid}/documents", json_body=body, token=f"dev.a.analyst.{tenant}").status_code, 202)
 
     def test_replicas_and_workers_run_one_execution_per_case(self):
         tenant = "t_many"
@@ -150,7 +150,7 @@ class Processes(PgBase):
         [t.start() for t in threads]
         [t.join() for t in threads]
         self.assertEqual((errors, len(set(ids))), ([], 1))
-        self.assertEqual(len(self.rows(tenant, "SELECT 1 x FROM jobs WHERE case_id=?", (cid,))), 1)
+        self.assertEqual(len(self.rows(tenant, "SELECT 1 x FROM jobs WHERE case_id=? AND kind='advance'", (cid,))), 1)
         for _ in range(3):
             self.spawn()
         self.until(lambda: self.state(tenant, cid) == "TIERING" and self.idle(tenant), "completion")

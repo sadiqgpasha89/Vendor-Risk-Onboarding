@@ -198,6 +198,8 @@ def production_problems(s) -> list[str]:
     p += database_problems(s)
     if not s.platform_tenant:
         p.append("VRO_PLATFORM_TENANT must name the tenant whose administrators operate the platform")
+    if not s.malware_scanner:
+        p.append("VRO_MALWARE_SCANNER must name a scanner command, or be 'none' as a recorded decision to scan elsewhere")
     if s.sanctions_profile == "demo":
         p.append("VRO_SANCTIONS_PROFILE=demo allows synthetic sanctions data: unset it")
     if any(v.startswith(("dev-secret", "change-me")) for v in s.sanctions_source_secrets.values()):

@@ -7,10 +7,11 @@ In queue mode (`VRO_JOB_MODE=queue`, forced in production and staging):
 | Kind | Work | Queued by |
 |---|---|---|
 | `advance` | automated case stages: intake, screening, tiering, document analysis, assessment, verification | case creation, uploads, human decisions, `advance?async=1` |
+| `document` | scan and parse one uploaded file (DOCUMENTS.md) | uploads |
 | `rescreen` | re-screen one tenant's live cases | sanctions list changes |
 | `sweep` | staleness, expiry and SLA sweep | `POST /v1/admin/sweep` |
 
-PDF text extraction and OCR still run inside the upload request (tracked in issues #5 and #10). Policy evaluation and audit-chain verification
+Uploaded files are processed by `document` jobs (scan, text extraction, OCR). Policy evaluation and audit-chain verification
 are synchronous administrator calls. `inline` mode (local and test default) runs stages in the request.
 
 ## Semantics

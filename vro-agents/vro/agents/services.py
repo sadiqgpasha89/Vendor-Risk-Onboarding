@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 from ..config import Settings
+from ..documents import BlobStore
 from ..jobs import JobQueue
 from ..ledger import Ledger
 from ..llm_gateway import Gateway
@@ -46,6 +47,7 @@ class Services:
         self.gateway = gateway or Gateway(self.settings, self.store)
         self.sanctions = sanctions or SanctionsRegistry(self.store, self.settings)
         self.jobs = JobQueue.from_settings(self.store, self.settings)
+        self.blobs = BlobStore(self.store)
         self.tools = ToolRegistry(self.store)
         self._register_tools()
 

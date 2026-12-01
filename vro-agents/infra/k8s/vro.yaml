@@ -12,6 +12,7 @@ data:
   ALLOWED_HOSTS: vro.example.com
   TRUSTED_PROXY_COUNT: "1"       # hops of X-Forwarded-For to trust (the ingress)
   VRO_PG_RLS: "1"
+  VRO_MALWARE_SCANNER: none        # REPLACE with your scanner command (docs/DOCUMENTS.md); "none" records that files are scanned elsewhere
   VRO_PLATFORM_TENANT: t_platform      # tenant claim of the people who operate the platform
   EMBED_PROVIDER: hashing
   # Sanctions: mount your reviewed sources file (docs/SANCTIONS.md) and import each approved list with

@@ -63,6 +63,7 @@ FINAL_APPROVAL (G4) → ONBOARDED → MONITORING`, plus `ON_HOLD`, `REJECTED` an
 - [API reference](vro-agents/docs/API.md)
 - [Architecture](vro-agents/docs/ARCHITECTURE.md) and [decision records](vro-agents/docs/adr/)
 - [Security model](vro-agents/docs/SECURITY.md) and [threat model](vro-agents/docs/THREAT_MODEL.md)
+- [Evidence documents](vro-agents/docs/DOCUMENTS.md)
 - [Jobs and workers](vro-agents/docs/JOBS.md)
 - [Access control](vro-agents/docs/ACCESS_CONTROL.md)
 - [Sanctions screening](vro-agents/docs/SANCTIONS.md)

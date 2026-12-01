@@ -23,7 +23,7 @@ URL = os.environ.get("VRO_TEST_DATABASE_URL")
 KEYS = {"tenant": "tenant_id", "vendor": "vendor_id", "ownership_edge": "edge_id", "cases": "case_id", "documents": "doc_id", "doc_chunks": "chunk_id",
         "claims": "claim_id", "screening_results": "screening_id", "assessments": "assessment_id", "findings": "finding_id",
         "questions": "question_id", "approvals": "approval_id", "gate_tasks": "task_id", "agent_runs": "run_id", "drafts": "draft_id",
-        "feedback": "feedback_id", "policy_activations": "activation_id", "idempotency": "key", "jobs": "job_id",
+        "feedback": "feedback_id", "policy_activations": "activation_id", "idempotency": "key", "jobs": "job_id", "document_blobs": "storage_key", "evidence_waivers": "waiver_id",
         "claim_evidence": "evidence_id", "claim_versions": "claim_id", "tool_calls": "call_id"}
 A, B = "t_alpha", "t_beta"
 
@@ -33,6 +33,10 @@ def seed_row(table: str, tenant: str) -> dict:
     row = {KEYS[table]: rid}
     if table in TENANT_TABLES:
         row["tenant_id"] = tenant
+    if table == "document_blobs":
+        row.update(seq=0, data=b"bytes")
+    if table == "evidence_waivers":
+        row["case_id"] = f"cases_{tenant}"
     if table == "cases":
         row["state"] = "NEW"
     if table == "claims":
@@ -128,7 +132,7 @@ class Preflight(PgBase):
 
     def test_production_start_fails_closed_on_a_weak_database_and_readiness_reports_drift(self):
         env = {"APP_ENV": "prod", "VRO_DEV_AUTH": "0", "OIDC_ISSUER": "https://idp.invalid/", "OIDC_AUDIENCE": "vro", "LLM_PROVIDER": "ollama",
-               "WEBHOOK_SECRET_SANCTIONS": "s" * 32, "WEBHOOK_SECRET_PORTAL": "p" * 32, "VRO_PLATFORM_TENANT": "t_ops", "VRO_PG_RLS": "1",
+               "WEBHOOK_SECRET_SANCTIONS": "s" * 32, "WEBHOOK_SECRET_PORTAL": "p" * 32, "VRO_PLATFORM_TENANT": "t_ops", "VRO_PG_RLS": "1", "VRO_MALWARE_SCANNER": "none",
                "VRO_PG_SCHEMA": self.schema, "VRO_DATABASE_URL": self.app_url, "VRO_DATABASE_URL_ADMIN": URL}
         self.admin("ALTER TABLE cases DISABLE ROW LEVEL SECURITY")
         try:
@@ -138,7 +142,7 @@ class Preflight(PgBase):
             self.admin("ALTER TABLE cases ENABLE ROW LEVEL SECURITY")
         with mock.patch.dict(os.environ, env), self.assertRaisesRegex(RuntimeError, "sanctions"):     # database accepted; next gate applies
             create_app()
-        svc = Services(Settings(app_env="prod", llm_provider="rules", sanctions_profile="approved"), store=self.app)
+        svc = Services(Settings(app_env="prod", llm_provider="rules", sanctions_profile="approved", job_embedded_workers=0), store=self.app)
         self.assertEqual(Client(build_app(svc)).get("/readyz").status_code, 200)
         self.admin("ALTER TABLE cases DISABLE ROW LEVEL SECURITY")
         try:
@@ -209,7 +213,7 @@ class Isolation(PgBase):
 
 class ApiRoutesUnderRls(PgBase):
     def test_two_tenants_over_http(self):
-        svc = Services(Settings(llm_provider="rules", app_env="test"), store=self.app)
+        svc = Services(Settings(llm_provider="rules", app_env="test", job_embedded_workers=0), store=self.app)
         c, wf = Client(build_app(svc)), Workflow(svc)
         intake, _, docs = load("clean_t2")
         cases = {}
