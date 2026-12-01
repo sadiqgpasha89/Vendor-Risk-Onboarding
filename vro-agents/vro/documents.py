@@ -19,6 +19,8 @@ CHUNK = 1 << 20
 EXTENSIONS = {".pdf": "pdf", ".docx": "docx", ".txt": "text", ".md": "text", ".csv": "text", ".html": "text", ".htm": "text"}
 # states of documents.quarantine_status
 PENDING, ACCEPTED = "PENDING", "ACCEPTED"
+NEEDS_REVIEW = "NEEDS_REVIEW"                                              # extracted, but a person must confirm it can be relied on
+UNSETTLED = (PENDING, NEEDS_REVIEW)                                         # analysis waits for these
 UNUSABLE = ("REJECTED", "UNSUPPORTED_PARSER", "QUARANTINED", "FAILED")       # block approval until replaced or waived
 DELETED = "DELETED"
 BLOCKING_ACTIVE = {"pdf_javascript", "pdf_launch_action", "pdf_submit_form", "pdf_import_data", "pdf_rich_media", "pdf_embedded_file",

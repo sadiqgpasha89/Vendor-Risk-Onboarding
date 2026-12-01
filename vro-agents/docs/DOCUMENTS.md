@@ -2,7 +2,7 @@
 
 ## Lifecycle
 
-`upload → admission checks → stored (PENDING) → scan and parse → ACCEPTED | REJECTED | UNSUPPORTED_PARSER | QUARANTINED | FAILED`,
+`upload → admission checks → stored (PENDING) → scan and parse → ACCEPTED | NEEDS_REVIEW | REJECTED | UNSUPPORTED_PARSER | QUARANTINED | FAILED`,
 and later `DELETED`.
 
 | Step | Where | Rules |
@@ -20,14 +20,23 @@ and later `DELETED`.
 * **Limits:** `JOB_DOCUMENT_CONCURRENCY` parser jobs per worker process.
 * **Streaming:** the API receives the body in chunks and stops at 40 MB, then holds the file in memory while storing it.
 
+## Unreliable extraction
+
+A file is `NEEDS_REVIEW` instead of `ACCEPTED` when a page could not be read, OCR mean confidence is below 70 or fewer than 5 words on a
+scanned page, the layout is ambiguous, text stays rotated, or a page is in a language outside `ANALYSIS_LANGS` (or none can be determined).
+Its text is not analysed, so nothing is concluded for or against the vendor, and analysis of the case waits. A reviewer (`document_review`:
+analyst, senior analyst, infosec, legal; not the requester) compares the file or stored page images and chooses `ACCEPT` (used as it is; low
+OCR quality still raises DOC-002 and no "clause absent" claim is made from it) or `REJECT` (ask for a better copy). Details and limits:
+[DOCUMENT_VALIDATION.md](DOCUMENT_VALIDATION.md).
+
 ## Effect on the workflow
 
-* Analysis waits while any file of the vendor is `PENDING`; agents read only `ACCEPTED`, current documents.
+* Analysis waits while any file of the vendor is `PENDING` or `NEEDS_REVIEW`; agents read only `ACCEPTED`, current documents.
 * A case without required evidence waits in `DUE_DILIGENCE` until it arrives or an analyst chooses to proceed with documented gaps.
-* **G3 and contracting-stage approvals** are refused while files are pending.
+* **G3 approval** is refused while files are pending or awaiting review.
 * **G4 (final approval)** is refused (`E_EVIDENCE`) while any file is pending, any unusable file has no accepted replacement, or a required
   document type is missing, unless waived.
-* **GX (emergency, at most 30 days)** may precede missing evidence, never pending or unusable files.
+* **GX (emergency, at most 30 days)** may precede missing evidence, never pending, unreviewed or unusable files.
 * **Waivers** (`evidence_waive`: senior analyst, senior risk, committee; not the requester) name one document type or one unusable file, need
   a rationale of 15+ characters, may expire, and are audited. Proceeding with gaps is not a waiver.
 

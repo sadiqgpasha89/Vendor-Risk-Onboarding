@@ -19,6 +19,8 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | POST | `/v1/cases/{cid}/documents` | `upload` | JSON `{filename, content_base64, doc_type?}` or raw body with `X-Filename`. 201 processed, 202 queued, 422 refused, 503 storage failed |
 | GET | `/v1/cases/{cid}/documents/{did}` | `read` or `read_own` | Sanitised page text and citations |
 | GET | `/v1/cases/{cid}/documents/{did}/original` | `document_download` | The stored bytes (never for unscanned or quarantined files) |
+| POST | `/v1/cases/{cid}/documents/{did}/review` | `document_review` | `ACCEPT` or `REJECT` a `NEEDS_REVIEW` file, with `rationale` |
+| GET | `/v1/cases/{cid}/documents/{did}/pages/{page}/image` | `read` or `read_own` | Stored image of a page that could not be read reliably |
 | POST | `/v1/cases/{cid}/documents/{did}/delete` | `document_delete` | Delete content with `rationale` (see DOCUMENTS.md) |
 | POST | `/v1/cases/{cid}/evidence-waivers` | `evidence_waive` | Waive `doc_type` or set aside `doc_id`, with `rationale`, optional `expires_at` |
 | GET | `/v1/cases/{cid}/claims` | `read` or `read_own` | Claims with evidence; `?predicate=&status=` |

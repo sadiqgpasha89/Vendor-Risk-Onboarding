@@ -68,6 +68,8 @@ class ParsedDoc:
     sha256: str = ""
     ocr_quality: str = "high"          # high | medium | low (low => DOC-002: a human must confirm extracted values)
     parse_meta: dict = field(default_factory=dict)
+    review_reasons: list[str] = field(default_factory=list)          # non-empty: a person must confirm the extraction before it is used
+    page_images: dict[int, bytes] = field(default_factory=dict)
 
     @property
     def clean_text(self) -> str:
@@ -274,21 +276,50 @@ def extract_dates(text: str) -> tuple[date | None, date | None, date | None]:
     return ps, pe, vu
 
 
+# Words that are frequent in one language and rare in the others.
+STOPWORDS = {
+    "en": "the and of is are to with for by this that was were shall will from has have not be",
+    "de": "der die das und ist sind nicht mit für von den dem ein eine werden wird auch bei",
+    "fr": "le les et est sont des une dans pour avec sur par qui aux cette ces pas être",
+    "es": "el los las y es son del una para con por que como esta este pero ser más",
+    "it": "il gli e è sono della delle una per con che nel alla questo anche essere più",
+    "pt": "o os as e é são do da uma para com por que não esta este também ser mais",
+    "nl": "het een en is zijn niet met voor van de dat deze wordt worden ook bij naar",
+}
+_STOP = {k: frozenset(v.split()) for k, v in STOPWORDS.items()}
+SCRIPTS = (("ru", "\u0400", "\u04ff"), ("el", "\u0370", "\u03ff"), ("he", "\u0590", "\u05ff"), ("ar", "\u0600", "\u06ff"), ("hi", "\u0900", "\u097f"),
+           ("th", "\u0e00", "\u0e7f"), ("ja", "\u3040", "\u30ff"), ("zh", "\u4e00", "\u9fff"), ("ko", "\uac00", "\ud7af"))
+
+
 def detect_language(text: str) -> str:
-    sample = text[:4000]
-    if not sample:
+    """A language code, "und" if substantial text matches nothing, "en" for text too short to judge (names, figures)."""
+    sample = text[:6000]
+    letters = [c for c in sample if c.isalpha()]
+    if not letters:
         return "en"
-    non_ascii = sum(1 for c in sample if ord(c) > 127) / max(1, len(sample))
-    if non_ascii > 0.3:
-        return "other"
-    low = sample.lower()
-    en = sum(low.count(w) for w in (" the ", " and ", " of ", " is ", " to "))
-    de = sum(low.count(w) for w in (" der ", " die ", " und ", " nicht ", " ist "))
-    fr = sum(low.count(w) for w in (" le ", " la ", " et ", " les ", " est "))
-    return "en" if en >= max(de, fr) else ("de" if de >= fr else "fr")
+    for code, lo, hi in SCRIPTS:
+        if sum(lo <= c <= hi for c in letters) / len(letters) > 0.3:
+            return code
+    words = re.findall(r"[^\W\d_]+", sample.casefold())
+    scores = {code: sum(w in stop for w in words) for code, stop in _STOP.items()}
+    best = max(scores, key=lambda k: (scores[k], k == "en"))
+    if scores[best] >= 3 and scores[best] >= 0.04 * len(words):
+        return best
+    return "und" if len(words) >= 80 and scores["en"] == 0 else "en"
 
 
-def process(data: bytes, filename: str, max_bytes: int = 25_000_000, max_pages: int = 500, pdf_cfg: dict | None = None) -> ParsedDoc:
+def language_problems(pages: list[str], supported: tuple[str, ...]) -> list[str]:
+    bad: dict[str, list[int]] = {}
+    for n, page in enumerate(pages, 1):
+        code = detect_language(page)
+        if code not in supported:
+            bad.setdefault(code, []).append(n)
+    return [("language could not be determined" if code == "und" else f"unsupported language '{code}'")
+            + f" on page(s) {', '.join(map(str, pages_[:10]))}" for code, pages_ in sorted(bad.items())]
+
+
+def process(data: bytes, filename: str, max_bytes: int = 25_000_000, max_pages: int = 500, pdf_cfg: dict | None = None,
+            languages: tuple[str, ...] = ("en",)) -> ParsedDoc:
     sha = sha256_bytes(data)
     mime = sniff_mime(data, filename)
     if len(data) > max_bytes:
@@ -323,7 +354,8 @@ def process(data: bytes, filename: str, max_bytes: int = 25_000_000, max_pages: 
     clean_pages = [_sanitise(p) for p in raw_pages]
     doc_type = classify("\n".join(clean_pages), filename)
     ps, pe, vu = extract_dates("\n".join(clean_pages))
-    return ParsedDoc(mime=mime, status="ACCEPTED", doc_type=doc_type, raw_pages=raw_pages, clean_pages=clean_pages,
+    review = (list(pdf.review_reasons) if pdf is not None else []) + language_problems(clean_pages, languages)
+    return ParsedDoc(review_reasons=review, page_images=pdf.page_images if pdf is not None else {}, mime=mime, status="ACCEPTED", doc_type=doc_type, raw_pages=raw_pages, clean_pages=clean_pages,
                      hidden_text_flag=bool(hidden and any(h.strip() for h in hidden)) or zw, injection_flags=flags,
                      period_start=ps, period_end=pe, valid_until=vu, language=detect_language("\n".join(clean_pages)), sha256=sha,
                      ocr_quality=pdf.ocr_quality if pdf is not None else "high", parse_meta=pdf.meta if pdf is not None else {})

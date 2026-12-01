@@ -75,6 +75,8 @@ AUTHZ: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("POST", "/v1/cases/{cid}/documents", "doc_upload", ("upload",)),
     ("GET", "/v1/cases/{cid}/documents/{did}", "doc_get", VIEW),
     ("GET", "/v1/cases/{cid}/documents/{did}/original", "doc_original", ("document_download",)),
+    ("POST", "/v1/cases/{cid}/documents/{did}/review", "doc_review", ("document_review",)),
+    ("GET", "/v1/cases/{cid}/documents/{did}/pages/{page}/image", "doc_page_image", VIEW),
     ("POST", "/v1/cases/{cid}/documents/{did}/delete", "doc_delete", ("document_delete",)),
     ("POST", "/v1/cases/{cid}/evidence-waivers", "evidence_waive", ("evidence_waive",)),
     ("GET", "/v1/cases/{cid}/claims", "claims_list", VIEW),
@@ -417,7 +419,8 @@ def build_app(svc: Services | None = None) -> Starlette:
             claims.append(e)
         return JSONResponse({"doc": {k: d[k] for k in ("doc_id", "doc_type", "filename", "sha256", "size", "quarantine_status", "status_reason", "hidden_text_flag",
                                                        "injection_flags", "page_count", "uploaded_by", "uploaded_at", "processed_at")},
-                             "pages": (d["clean_text"] or "").split("\f") if d["clean_text"] else [], "citations": claims})
+                             "pages": (d["clean_text"] or "").split("\f") if d["clean_text"] else [], "citations": claims,
+                             "page_hashes": (d["parse_meta"] or {}).get("pages", []), "page_images": sorted((d["parse_meta"] or {}).get("page_images", {}), key=int)})
 
     def doc_original(request):
         actor = actor_of(request, svc)
@@ -431,6 +434,21 @@ def build_app(svc: Services | None = None) -> Starlette:
         st.audit(actor.tenant_id, actor.user_id, "human", "DOCUMENT_DOWNLOADED", "document", d["doc_id"], {})
         safe = re.sub(r"[^A-Za-z0-9._-]", "_", d["filename"])
         return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+    def doc_review(request):
+        actor = actor_of(request, svc)
+        d = body_json(request)
+        return JSONResponse(wf.review_document(actor, request.path_params["cid"], request.path_params["did"], str(d.get("decision", "")),
+                                               str(d.get("rationale", ""))))
+
+    def doc_page_image(request):
+        actor = actor_of(request, svc)
+        c = wf.visible(request.path_params["cid"], actor)
+        d = st.one("SELECT * FROM documents WHERE doc_id=? AND vendor_id=? AND tenant_id=?", (request.path_params["did"], c["vendor_id"], actor.tenant_id))
+        img = (((d or {}).get("parse_meta") or {}).get("page_images") or {}).get(request.path_params["page"])
+        if not img:
+            raise NotFound(request.path_params["page"])
+        return Response(svc.blobs.get(actor.tenant_id, img["key"], img["sha256"]), media_type="image/png")
 
     def doc_delete(request):
         actor = actor_of(request, svc)
@@ -800,7 +818,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         "audit_case": audit_case, "audit_export": audit_export, "vendor_timeline": vendor_timeline, "kpis": kpis, "admin_sanctions": admin_sanctions,
         "admin_sanctions_decide": admin_sanctions_decide, "admin_status": admin_status, "admin_kill": admin_kill, "policy_request": policy_request,
         "policy_eval": policy_eval, "policy_approve": policy_approve, "sweep": sweep, "audit_verify": audit_verify, "job_get": job_get,
-        "doc_original": doc_original, "doc_delete": doc_delete, "evidence_waive": evidence_waive,
+        "doc_original": doc_original, "doc_review": doc_review, "doc_page_image": doc_page_image, "doc_delete": doc_delete, "evidence_waive": evidence_waive,
         "dev_scenarios": dev_scenarios, "dev_load": dev_load, "admin_jobs": admin_jobs, "admin_job_retry": admin_job_retry,
     }
     routes = [Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics))]

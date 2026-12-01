@@ -2,7 +2,9 @@
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 # `upgrade` picks up Debian security fixes released after the base image; CI scans the result.
-RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng poppler-utils fonts-dejavu-core \
+# OCR language packs to include (Debian codes), e.g. --build-arg OCR_LANG_PACKS="eng deu fra"; set OCR_LANGS to match at run time.
+ARG OCR_LANG_PACKS="eng"
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends tesseract-ocr $(for l in $OCR_LANG_PACKS; do echo tesseract-ocr-$l; done) poppler-utils fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY pyproject.toml ./

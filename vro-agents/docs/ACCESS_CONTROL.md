@@ -18,11 +18,11 @@ Source of truth: `policy/packs/default/gates.yaml` (this table is checked by a t
 | Role | Permissions |
 |---|---|
 | `sponsor` | `create_case`, `read_own`, `answer_sponsor_question`, `finding_dispute` |
-| `analyst` | `read`, `upload`, `gate:G0`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download` |
-| `senior_analyst` | `read`, `upload`, `gate:G0`, `gate:G2`, `gate:G3`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download`, `evidence_waive` |
+| `analyst` | `read`, `upload`, `gate:G0`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download`, `document_review` |
+| `senior_analyst` | `read`, `upload`, `gate:G0`, `gate:G2`, `gate:G3`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download`, `evidence_waive`, `document_review` |
 | `aml` | `read`, `gate:G1`, `answer_addressed` |
-| `infosec` | `read`, `gate:G3`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download` |
-| `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download` |
+| `infosec` | `read`, `gate:G3`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review` |
+| `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download`, `document_review` |
 | `manager` | `read`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `answer_addressed` |
 | `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive` |
 | `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive` |
@@ -64,4 +64,4 @@ integration: whoever holds its secret can upload for any tenant, so give it only
 * Set `VRO_PLATFORM_TENANT` in production.
 * Custom policy packs must add the new permissions (`read_own`, `case_advance`, `case_hold`, `material_change`, `contracting`,
   `finding_disposition`, `finding_dispute`, `answer_addressed`, `accept_high_risk`, `document_download`,
-  `evidence_waive`, `document_delete`) or those actions will be refused.
+  `evidence_waive`, `document_delete`, `document_review`) or those actions will be refused.

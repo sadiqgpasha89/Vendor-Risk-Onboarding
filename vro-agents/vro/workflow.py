@@ -231,7 +231,8 @@ class Workflow:
             if finding:
                 status, reason = "QUARANTINED", finding
             else:
-                pd = docproc.process(data, doc["filename"], self.svc.settings.max_upload_bytes, self.svc.settings.max_pages, self.svc.settings.pdf_cfg())
+                pd = docproc.process(data, doc["filename"], self.svc.settings.max_upload_bytes, self.svc.settings.max_pages, self.svc.settings.pdf_cfg(),
+                                     tuple(x.strip() for x in self.svc.settings.analysis_langs.split(",") if x.strip()))
                 status, reason = pd.status, pd.reason
                 active = sorted({f["kind"] for f in pd.injection_flags} & documents.BLOCKING_ACTIVE)
                 if active:
@@ -240,6 +241,8 @@ class Workflow:
                     if not final:
                         raise TransientDocumentError(reason)
                     status = "FAILED"
+                elif status == documents.ACCEPTED and pd.review_reasons:
+                    status, reason = documents.NEEDS_REVIEW, "; ".join(pd.review_reasons)
         except (StorageError, ScanError) as e:
             if not final:
                 raise TransientDocumentError(str(e)) from e
@@ -266,28 +269,39 @@ class Workflow:
         doc = self.store.get("documents", "doc_id", doc_id)
         if doc["quarantine_status"] != documents.PENDING:
             return                                           # another attempt got there first
-        ok = status == documents.ACCEPTED
         dtype = doc["requested_type"] or (pd.doc_type if pd else "unknown")
-        prev = None
-        if ok:
-            prev = self.store.one("SELECT doc_id FROM documents WHERE vendor_id=? AND doc_type=? AND quarantine_status='ACCEPTED' AND doc_id NOT IN "
-                                  "(SELECT supersedes_doc_id FROM documents WHERE supersedes_doc_id IS NOT NULL) ORDER BY uploaded_at DESC LIMIT 1",
-                                  (case["vendor_id"], dtype))
-        changes = {"doc_type": dtype, "quarantine_status": status, "status_reason": reason or None, "processed_at": iso(now()),
-                   "supersedes_doc_id": prev["doc_id"] if prev else None}
+        usable = status in (documents.ACCEPTED, documents.NEEDS_REVIEW)
+        changes = {"doc_type": dtype, "quarantine_status": status, "status_reason": reason or None, "processed_at": iso(now())}
         if pd:
+            meta = dict(pd.parse_meta)
+            if pd.page_images:                              # what the reviewer should look at, kept with checksums
+                meta["page_images"] = {str(n): {"key": self.svc.blobs.put(case["tenant_id"], png), "sha256": sha256_bytes(png)}
+                                       for n, png in pd.page_images.items()}
             changes.update(mime=pd.mime, hidden_text_flag=pd.hidden_text_flag, injection_flags=pd.injection_flags, page_count=len(pd.clean_pages),
                            period_start=iso(pd.period_start), period_end=iso(pd.period_end), valid_until=iso(pd.valid_until),
-                           raw_text=pd.raw_text if ok else None, clean_text=pd.clean_text if ok else None, language=pd.language,
-                           ocr_quality=pd.ocr_quality, parse_meta=pd.parse_meta)
+                           raw_text=pd.raw_text if usable else None, clean_text=pd.clean_text if usable else None, language=pd.language,
+                           ocr_quality=pd.ocr_quality, parse_meta=meta)
         self.store.update("documents", "doc_id", doc_id, changes)
         self.store.audit(case["tenant_id"], "system:documents", "system", "DOCUMENT_PROCESSED", "document", doc_id,
                          {"status": status, "reason": reason, "doc_type": dtype, "sha256": doc["sha256"],
                           "flags": [f["kind"] for f in pd.injection_flags] if pd else []})
-        if not ok:
+        if status == documents.NEEDS_REVIEW:
+            self._question(case, "analyst", f"'{doc['filename']}' needs a human check before it can be used: {reason}.",
+                           "Nothing is concluded from this file, for or against the vendor, until someone confirms or replaces it.", True)
+        elif status != documents.ACCEPTED:
             self._question(case, "analyst", f"'{doc['filename']}' could not be used ({reason}). Please provide a clean, readable copy "
                            "(PDF, DOCX, HTML or text).", "Approval is blocked until it is replaced or waived.", False)
-            return
+        else:
+            self._accept(case, self.store.get("documents", "doc_id", doc_id))
+
+    def _accept(self, case: dict, doc: dict) -> None:
+        """A document became usable evidence: supersede the older one of its type and reassess if analysis had already run."""
+        case_id, dtype = case["case_id"], doc["doc_type"]
+        prev = self.store.one("SELECT doc_id FROM documents WHERE vendor_id=? AND doc_type=? AND quarantine_status='ACCEPTED' AND doc_id<>? AND doc_id NOT IN "
+                              "(SELECT supersedes_doc_id FROM documents WHERE supersedes_doc_id IS NOT NULL) ORDER BY uploaded_at DESC LIMIT 1",
+                              (case["vendor_id"], dtype, doc["doc_id"]))
+        if prev:
+            self.store.update("documents", "doc_id", doc["doc_id"], {"supersedes_doc_id": prev["doc_id"]})
         # new evidence for a type supersedes the earlier gap claim and old unverified claims
         for g in self.store.query("SELECT claim_id FROM claims WHERE vendor_id=? AND predicate=? AND status IN ('TRUSTED','UNTRUSTED')",
                                   (case["vendor_id"], f"document_missing:{dtype}")):
@@ -302,10 +316,36 @@ class Workflow:
             self._close_task(case_id, "G3", "system")
             self._to(self.case(case_id), "ASSESSMENT", "system:workflow", "new or updated evidence received")
 
+    @case_locked
+    def review_document(self, actor: Actor, case_id: str, doc_id: str, decision: str, rationale: str) -> dict:
+        """A person looked at an unreliable extraction: use it as it is (ACCEPT) or set it aside and ask for a better copy (REJECT)."""
+        case = self._authorised(case_id, actor, "document_review")
+        self.policy.check_not_requester(actor.user_id, case["requester_id"])
+        d = self.store.one("SELECT * FROM documents WHERE doc_id=? AND vendor_id=? AND tenant_id=?", (doc_id, case["vendor_id"], case["tenant_id"]))
+        if not d:
+            raise NotFound(doc_id)
+        if d["quarantine_status"] != documents.NEEDS_REVIEW:
+            raise PolicyError("E_STATE", "this document is not waiting for review")
+        if decision not in ("ACCEPT", "REJECT"):
+            raise PolicyError("E_DECISION", "review accepts ACCEPT or REJECT")
+        if len((rationale or "").strip()) < 15:
+            raise PolicyError("E_RATIONALE", "a document review needs a substantive written rationale")
+        status = documents.ACCEPTED if decision == "ACCEPT" else "REJECTED"
+        with self.store.tx():
+            self.store.update("documents", "doc_id", doc_id, {"quarantine_status": status,
+                                                             "status_reason": f"{decision.lower()}ed by {actor.user_id}: {d['status_reason']}"})
+            self.store.audit(case["tenant_id"], actor.user_id, "human", f"DOCUMENT_REVIEW_{decision}", "document", doc_id,
+                             {"rationale": rationale.strip(), "reasons": d["status_reason"]})
+            if decision == "ACCEPT":
+                self._accept(self.case(case_id), self.store.get("documents", "doc_id", doc_id))
+        self._continue(case_id, actor.user_id)
+        return self._doc_result(self.store.get("documents", "doc_id", doc_id))
+
     # ------------------------------------------------------------------ evidence readiness
-    def pending_documents(self, case: dict) -> list[dict]:
-        return self.store.query("SELECT doc_id, filename FROM documents WHERE vendor_id=? AND tenant_id=? AND quarantine_status='PENDING'",
-                                (case["vendor_id"], case["tenant_id"]))
+    def unsettled_documents(self, case: dict) -> list[dict]:
+        """Files still being processed or waiting for a human check. Analysis waits: nothing may be concluded from a half-read file."""
+        return self.store.query("SELECT doc_id, filename, quarantine_status FROM documents WHERE vendor_id=? AND tenant_id=? "
+                                "AND quarantine_status IN ('PENDING','NEEDS_REVIEW')", (case["vendor_id"], case["tenant_id"]))
 
     def evidence_blockers(self, case: dict) -> list[dict]:
         """What stands between this case and a final approval: unprocessed or unusable files, and required evidence neither provided nor waived."""
@@ -313,7 +353,9 @@ class Workflow:
         waived = [w for w in self.store.query("SELECT * FROM evidence_waivers WHERE case_id=?", (case["case_id"],))
                   if not w["expires_at"] or (parse_date(w["expires_at"]) or today) >= today]
         types, ids = {w["doc_type"] for w in waived if w["doc_type"]}, {w["doc_id"] for w in waived if w["doc_id"]}
-        out = [{"kind": "pending", "doc_id": d["doc_id"], "detail": f"'{d['filename']}' is still being processed"} for d in self.pending_documents(case)]
+        out = [{"kind": "pending" if d["quarantine_status"] == documents.PENDING else "review", "doc_id": d["doc_id"],
+                "detail": f"'{d['filename']}' " + ("is still being processed" if d["quarantine_status"] == documents.PENDING else "needs a human check")}
+               for d in self.unsettled_documents(case)]
         have = {d["doc_type"] for d in self.svc.current_docs(case["tenant_id"], case["vendor_id"])}
         for d in self.store.query("SELECT doc_id, doc_type, filename, quarantine_status, uploaded_at FROM documents WHERE vendor_id=? AND tenant_id=?",
                                   (case["vendor_id"], case["tenant_id"])):
@@ -360,8 +402,9 @@ class Workflow:
     def _purge(self, d: dict, by: str, reason: str) -> None:
         """Remove the content; keep the record, checksum and audit trail."""
         with self.store.tx():
-            if d["storage_key"]:
-                self.svc.blobs.delete(d["tenant_id"], d["storage_key"])
+            images = [i["key"] for i in ((d.get("parse_meta") or {}).get("page_images") or {}).values()]
+            for key in filter(None, [d["storage_key"], *images]):
+                self.svc.blobs.delete(d["tenant_id"], key)
             self.store.execute("DELETE FROM doc_chunks WHERE doc_id=? AND tenant_id=?", (d["doc_id"], d["tenant_id"]))
             self.store.execute("UPDATE claim_evidence SET quote=NULL WHERE doc_id=?", (d["doc_id"],))
             self.store.update("documents", "doc_id", d["doc_id"], {"quarantine_status": documents.DELETED, "status_reason": reason, "storage_key": None,
@@ -489,7 +532,7 @@ class Workflow:
 
     def ensure_evidence(self, case: dict, *, final: bool) -> None:
         """Final approval needs every required document processed or waived; earlier approvals must not run past files still in flight."""
-        blockers = [b for b in self.evidence_blockers(case) if final or b["kind"] == "pending"]
+        blockers = [b for b in self.evidence_blockers(case) if final or b["kind"] in ("pending", "review")]
         if blockers:
             raise PolicyError("E_EVIDENCE", "approval is blocked: " + "; ".join(b["detail"] for b in blockers[:8]))
 
@@ -528,7 +571,7 @@ class Workflow:
         return [d for d in plan["required_docs"] if d not in have]
 
     def _st_due_diligence(self, case):
-        if self.pending_documents(case):
+        if self.unsettled_documents(case):
             return False                                  # wait: the evidence is on its way
         missing = self.missing_docs(case)
         ctx = case.get("context") or {}
@@ -541,7 +584,7 @@ class Workflow:
         return True
 
     def _st_assessment(self, case):
-        if self.pending_documents(case):
+        if self.unsettled_documents(case):
             return False
         reader.run(self.svc, case)
         steward.sweep(self.svc, case["tenant_id"], case["vendor_id"])
@@ -551,7 +594,7 @@ class Workflow:
         return True
 
     def _st_verification(self, case):
-        if self.pending_documents(case):
+        if self.unsettled_documents(case):
             return False
         v = verifier.run(self.svc, case)
         pending = (self.case(case["case_id"]).get("context") or {}).get("pending_assessment")
