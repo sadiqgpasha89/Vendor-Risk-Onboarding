@@ -2,11 +2,11 @@
 policy_pack_version_label: "default-1"
 roles:   # permission matrix: docs/ACCESS_CONTROL.md. "read" = every case of the tenant; "read_own" = only cases the user requested
   sponsor: {can: [create_case, read_own, answer_sponsor_question, finding_dispute]}
-  analyst: {can: [read, upload, gate:G0, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft, document_download]}
-  senior_analyst: {can: [read, upload, gate:G0, gate:G2, gate:G3, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft, document_download, evidence_waive]}
+  analyst: {can: [read, upload, gate:G0, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft, document_download, document_review]}
+  senior_analyst: {can: [read, upload, gate:G0, gate:G2, gate:G3, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft, document_download, evidence_waive, document_review]}
   aml: {can: [read, gate:G1, answer_addressed]}
-  infosec: {can: [read, gate:G3, material_change, finding_disposition, finding_dispute, answer_question, document_download]}
-  legal: {can: [read, gate:G3, contracting, material_change, finding_disposition, finding_dispute, answer_question, document_download]}
+  infosec: {can: [read, gate:G3, material_change, finding_disposition, finding_dispute, answer_question, document_download, document_review]}
+  legal: {can: [read, gate:G3, contracting, material_change, finding_disposition, finding_dispute, answer_question, document_download, document_review]}
   manager: {can: [read, gate:G4_T3, gate:G4_T4, finding_disposition, answer_addressed]}
   senior_risk: {can: [read, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed, evidence_waive]}
   committee: {can: [read, gate:G4_T1, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed, evidence_waive]}

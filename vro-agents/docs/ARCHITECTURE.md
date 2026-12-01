@@ -19,4 +19,4 @@ Client/UI -> Ingress -> API replicas (Starlette, stateless)
 
 **Failure modes.** LLM down → rules fallback; DB down → readyz fails, no writes; Redis down → fall back to local limiter; IdP down → cached JWKS.
 
-**Known limits.** Multi-column PDF reading order, header/footer stripping, English-only OCR by default, OCR runs inside the upload request, per-replica limiter without Redis.
+**Known limits.** Complex layouts and tables, header/footer stripping, analysis validated for English only (DOCUMENT_VALIDATION.md), per-replica limiter without Redis.

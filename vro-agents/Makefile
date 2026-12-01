@@ -1,7 +1,7 @@
 PY ?= python3
 export PYTHONPATH := .
 
-.PHONY: help synth test evals evals-live evals-live-dry contracts run demo lint ci smoke worker
+.PHONY: help synth test evals evals-documents evals-live evals-live-dry contracts run demo lint ci smoke worker
 
 help:
 	@echo "make synth      generate synthetic data (deterministic)"
@@ -23,6 +23,9 @@ test:
 
 evals:
 	$(PY) -W ignore -m evals.runner --json evals/last_report.json
+
+evals-documents:
+	$(PY) -W ignore -m evals.documents $(DOC_ARGS)
 
 evals-live:
 	$(PY) -W ignore -m evals.live --yes
@@ -51,4 +54,4 @@ smoke: synth
 # The contract check runs first, on the committed files: regenerating them before checking would hide drift.
 ci: lint synth
 	$(PY) -m tools.export_contracts --check
-	$(MAKE) test evals evals-live-dry PY="$(PY)"
+	$(MAKE) test evals evals-documents evals-live-dry PY="$(PY)"

@@ -10,6 +10,8 @@ Install: pip install pypdf pdfplumber ; apt-get install tesseract-ocr tesseract-
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -24,7 +26,8 @@ ERRORS = {"encrypted": "the PDF is password-protected; ask the vendor for an unp
           "too_many_pages": "the PDF has too many pages", "text_bomb": "the PDF expands to an implausible amount of text",
           "unreadable": "the PDF is corrupt or not a valid PDF", "timeout": "PDF parsing timed out", "memory_limit": "PDF parsing exceeded the memory limit",
           "parser_error": "PDF parsing failed", "parser_crashed": "the PDF parser crashed on this file", "no_parser": "PDF libraries (pypdf, pdfplumber) are not installed",
-          "needs_ocr": "the PDF is a scan and OCR is unavailable (install tesseract + poppler or enable PDF_OCR)"}
+          "needs_ocr": "the PDF is a scan and OCR is unavailable (install tesseract + poppler or enable PDF_OCR)",
+          "ocr_language_missing": "the configured OCR language pack is not installed (OCR_LANGS)"}
 
 
 @dataclass
@@ -37,6 +40,24 @@ class PdfResult:
     flags: list[dict] = field(default_factory=list)
     ocr_quality: str = "high"
     meta: dict = field(default_factory=dict)
+    review_reasons: list[str] = field(default_factory=list)
+    page_images: dict[int, bytes] = field(default_factory=dict)       # pages a reviewer should see
+
+
+def review_reasons(pages: list[dict]) -> list[str]:
+    """Why the extraction cannot be relied on without a person looking at it."""
+    def listed(numbers):
+        return ", ".join(str(n) for n in numbers[:10])
+    out = []
+    if bad := [p["n"] for p in pages if p["source"] == "unreadable"]:
+        out.append(f"page(s) {listed(bad)} could not be read")
+    if low := [p["n"] for p in pages if p["source"] == "ocr" and ((p.get("conf") is None) or p["conf"] < 70 or p.get("words", 0) < 5)]:
+        out.append(f"low OCR confidence on page(s) {listed(low)}")
+    if odd := [p["n"] for p in pages if p.get("layout") == "ambiguous"]:
+        out.append(f"ambiguous layout on page(s) {listed(odd)}: reading order may be wrong")
+    if turned := [p["n"] for p in pages if p.get("rotated") == "unresolved"]:
+        out.append(f"rotated text on page(s) {listed(turned)}")
+    return out
 
 
 def _env(cfg: dict) -> dict:
@@ -81,7 +102,7 @@ def parse_pdf(data: bytes, cfg: dict | None = None, injection_patterns: list | N
     out = run_worker(data, cfg)
     if "error" in out:
         err = out["error"]
-        status = "UNSUPPORTED_PARSER" if err in ("no_parser", "needs_ocr") else "REJECTED"
+        status = "UNSUPPORTED_PARSER" if err in ("no_parser", "needs_ocr", "ocr_language_missing") else "REJECTED"
         return PdfResult(False, status, ERRORS.get(err, "PDF parsing failed"), meta={"error_code": err})
     pages = out["pages"]
     texts = [p["text"] for p in pages]
@@ -95,6 +116,9 @@ def parse_pdf(data: bytes, cfg: dict | None = None, injection_patterns: list | N
         t = sc["text"]
         if len(t) > 500 or (injection_patterns and any(rx.search(t) for _, rx in injection_patterns)):
             hidden.append(f"[{sc['source']}] {t}")
-    meta = {**out["meta"], "warnings": out["warnings"],
+    hashes = [{"page": p["n"], "source": p["source"], "text_sha256": hashlib.sha256(p["text"].encode()).hexdigest(), "image_sha256": p.get("image_sha256"),
+               "layout": p.get("layout"), "rotated": p.get("rotated") or None} for p in pages]
+    meta = {**out["meta"], "warnings": out["warnings"], "pages": hashes,
             "ocr_pages_detail": [{"page": p["n"], "confidence": round(p["conf"], 1) if p.get("conf") is not None else None, "words": p.get("words")} for p in pages if p["source"] == "ocr"]}
-    return PdfResult(True, "ACCEPTED", "", texts, hidden, flags, grade(pages), meta)
+    images = {p["n"]: base64.b64decode(p["image_png"]) for p in pages if p.get("image_png")}
+    return PdfResult(True, "ACCEPTED", "", texts, hidden, flags, grade(pages), meta, review_reasons(pages), images)

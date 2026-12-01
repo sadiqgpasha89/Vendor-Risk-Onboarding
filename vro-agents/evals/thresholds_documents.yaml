@@ -1,0 +1,9 @@
+# Minimums on the SYNTHETIC corpus (tools/doccorpus.py). A regression below any of these fails CI. Raise, don't lower, without review.
+routing_accuracy: 1.0
+text_completeness_min: 0.99
+text_reading_order_min: 0.99
+quote_location: 0.99
+table_rows: 0.99
+classification: 0.99
+ocr_completeness_min: 0.90
+ocr_confidence_min: 80

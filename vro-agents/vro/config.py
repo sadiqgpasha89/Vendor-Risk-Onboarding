@@ -58,6 +58,8 @@ class Settings:
     embed_api_key: str = field(default_factory=lambda: os.environ.get("EMBED_API_KEY", ""))
     pdf_ocr: bool = field(default_factory=lambda: os.environ.get("PDF_OCR", "1") == "1")
     ocr_langs: str = field(default_factory=lambda: os.environ.get("OCR_LANGS", "eng"))             # tesseract codes, e.g. eng+deu
+    # languages the analysis can be trusted with (rules and prompts are English); others go to human review
+    analysis_langs: str = field(default_factory=lambda: os.environ.get("ANALYSIS_LANGS", "en"))
     pdf_ocr_dpi: int = field(default_factory=lambda: int(_f("PDF_OCR_DPI", 200)))
     pdf_ocr_max_pages: int = field(default_factory=lambda: int(_f("PDF_OCR_MAX_PAGES", 60)))
     pdf_timeout_s: float = field(default_factory=lambda: _f("PDF_PARSE_TIMEOUT_S", 300))

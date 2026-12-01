@@ -48,7 +48,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with: {python-version: "${{ matrix.python }}"}
       - name: System packages for OCR
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng poppler-utils fonts-dejavu-core
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu tesseract-ocr-fra poppler-utils fonts-dejavu-core
       - name: Clean install from the project metadata
         run: make -C .. install
       - name: Synthetic data
@@ -59,6 +59,8 @@ jobs:
         run: make test PY="$PWD/../.venv/bin/python" TEST_ARGS=--require-services
       - name: Evaluation gates
         run: make evals evals-live-dry PY="$PWD/../.venv/bin/python"
+      - name: Document extraction quality on the synthetic corpus (OCR required)
+        run: make evals-documents PY="$PWD/../.venv/bin/python" DOC_ARGS=--require-ocr
       - name: Smoke test of the container entrypoint
         run: make smoke PY="$PWD/../.venv/bin/python"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -69,6 +71,7 @@ jobs:
             vro-agents/evals/test_report.json
             vro-agents/evals/last_report.json
             vro-agents/evals/live_report.json
+            vro-agents/evals/documents_report.json
           if-no-files-found: warn
 
   dependency-audit:

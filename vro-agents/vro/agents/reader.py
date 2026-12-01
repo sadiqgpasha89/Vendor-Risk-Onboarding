@@ -70,6 +70,8 @@ def extraction_to_claims(ex: DocExtraction, doc: dict, vendor: str) -> list[Clai
     if ex.doc_type == "contract":
         for c in L.get("clauses", []):
             present = bool(c["present"])
+            if not present and doc.get("ocr_quality") == "low":
+                continue                    # not found in text we could not read properly is not evidence of absence
             out.append(Claim(subject=f"{vendor} / {c['clause']}", predicate="contract_clause_present", object=present,
                              statement=(f"The contract contains a {c['clause'].replace('_', ' ')} clause" if present
                                         else f"The contract does not contain a {c['clause'].replace('_', ' ')} clause"),

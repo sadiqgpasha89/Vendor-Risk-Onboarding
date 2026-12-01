@@ -248,7 +248,11 @@ function documentsTab(v, reload) {
       h("td", {}, d.filename, d.supersedes_doc_id ? h("div", { class: "small muted" }, "supersedes an earlier version") : null), h("td", {}, d.doc_type),
       h("td", {}, badge(d.quarantine_status), d.status_reason ? h("div", { class: "small muted" }, d.status_reason) : null),
       h("td", {}, (d.injection_flags || []).length ? badge("embedded instructions: " + d.injection_flags.map((x) => x.kind).join(", "), "sev-HIGH") : d.hidden_text_flag ? badge("hidden text", "sev-MEDIUM") : "-"),
-      h("td", { class: "small" }, fmt(d.uploaded_at) + " " + d.uploaded_by), h("td", {}, d.quarantine_status === "ACCEPTED" ? h("a", { href: `#/doc/${cid}/${d.doc_id}` }, "View") : null))))) : h("p", { class: "muted" }, "No documents yet.")));
+      h("td", { class: "small" }, fmt(d.uploaded_at) + " " + d.uploaded_by),
+      h("td", {}, ["ACCEPTED", "NEEDS_REVIEW"].includes(d.quarantine_status) ? h("a", { href: `#/doc/${cid}/${d.doc_id}` }, "View") : null,
+        d.quarantine_status === "NEEDS_REVIEW" ? ["ACCEPT", "REJECT"].map((decision) => h("button", { onclick: async () => {
+          const m = await modal(decision === "ACCEPT" ? "Use this extraction" : "Set aside and request a better copy", [{ name: "rationale", label: "What did you check? (min 15 chars)", type: "textarea" }], decision === "ACCEPT" ? "Accept" : "Reject");
+          if (m && await act(() => api("POST", `/v1/cases/${cid}/documents/${d.doc_id}/review`, { decision, rationale: m.rationale }), "Review recorded")) reload(); } }, decision === "ACCEPT" ? "Accept" : "Reject")) : null))))) : h("p", { class: "muted" }, "No documents yet.")));
 }
 
 async function claimsTab(v) {
