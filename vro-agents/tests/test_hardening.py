@@ -385,7 +385,7 @@ class Config(unittest.TestCase):
     def test_production_refuses_insecure_defaults(self):
         probs = production_problems(Settings(app_env="prod", db_path=":memory:", dev_auth=True, oidc_issuer=""))
         text = " ".join(probs)
-        for needle in ("VRO_DEV_AUTH", "OIDC", "webhook", "in-memory"):
+        for needle in ("VRO_DEV_AUTH", "OIDC", "webhook", "PostgreSQL DSN"):
             self.assertIn(needle, text)
 
     def test_non_prod_has_no_problems(self):

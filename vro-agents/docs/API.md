@@ -11,7 +11,7 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | GET | `/healthz` | public | Liveness |
-| GET | `/readyz` | public | Readiness |
+| GET | `/readyz` | public | Readiness; in production also verifies database tenant isolation |
 | GET | `/metrics` | public; keep on the cluster network | Prometheus metrics |
 | POST | `/v1/cases` | `create_case` | Create a case from a `VendorIntake` body (`Idempotency-Key` supported) |
 | GET | `/v1/cases` | `read` or `read_own` | List the tenant's cases; `?state=` |

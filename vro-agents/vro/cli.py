@@ -15,6 +15,24 @@ from .sanctions import ListRejected
 from .workflow import Actor, Workflow
 
 
+def db_command(settings: Settings, command: str) -> int:
+    from .store_pg import PgStore
+    dsn = settings.database_url_admin if command == "migrate" else settings.database_url
+    if not dsn:
+        print("set " + ("VRO_DATABASE_URL_ADMIN" if command == "migrate" else "VRO_DATABASE_URL"), file=sys.stderr)
+        return 2
+    store = PgStore(dsn, schema=settings.pg_schema or None, rls=settings.pg_rls, embed_dim=settings.embed_dim, migrate=False)
+    try:
+        if command == "migrate":
+            print(json.dumps({"applied": store.migrate(), "rls": settings.pg_rls}))
+            return 0
+        problems = store.preflight(settings.pg_app_role)
+        print(json.dumps({"ok": not problems, "problems": problems}, indent=1))
+        return 0 if not problems else 2
+    finally:
+        store.close()
+
+
 def sanctions_command(svc: Services, a) -> int:
     """Operator access to list versions. Works without the API, so a production deployment can load lists before it first starts."""
     reg = svc.sanctions
@@ -57,6 +75,9 @@ def main(argv=None) -> int:
     s.add_argument("--dataset-version", required=True); s.add_argument("--published-at"); s.add_argument("--checksum"); s.add_argument("--user", required=True)
     for name, text in (("activate", "roll back to, or accept, a stored version"), ("resolve", "keep the active list despite a failed refresh")):
         s = san.add_parser(name, help=text); s.add_argument("version_id"); s.add_argument("--why", required=True); s.add_argument("--user", required=True)
+    db = sub.add_parser("db", help="PostgreSQL schema administration").add_subparsers(dest="db_cmd", required=True)
+    db.add_parser("migrate", help="apply migrations as the owner role (VRO_DATABASE_URL_ADMIN)")
+    db.add_parser("verify", help="check that the application role (VRO_DATABASE_URL) is isolated by row-level security")
     s = sub.add_parser("demo", help="load every synthetic scenario and print outcomes")
     sub.add_parser("serve").add_argument("--port", type=int, default=8000)
     a = ap.parse_args(argv)
@@ -65,7 +86,10 @@ def main(argv=None) -> int:
         import uvicorn
         uvicorn.run("vro.api:create_app", factory=True, host="0.0.0.0", port=a.port)
         return 0
+    if a.cmd == "db":
+        return db_command(Settings(), a.db_cmd)
     svc = Services(Settings())
+    svc.store.set_tenant(a.tenant)                  # row-level security scope for this process
     wf = Workflow(svc)
     try:
         if a.cmd == "sanctions":

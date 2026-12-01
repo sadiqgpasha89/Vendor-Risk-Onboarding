@@ -10,6 +10,7 @@ NOT RUN against a real IdP in the authoring environment; unit tests use locally 
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -169,6 +170,20 @@ def make_limiter(settings) -> Any:
 
 
 # --------------------------------------------------------------------------------------------- production start-up checks
+def database_problems(s) -> list[str]:
+    """Production needs PostgreSQL with row-level security; SQLite is for local development and synthetic tests only."""
+    if not re.match(r"postgres(ql)?://|\s*[a-z_]+\s*=", s.database_url):      # URI or libpq "key=value" form
+        return ["VRO_DATABASE_URL must be a PostgreSQL DSN: SQLite is only for local development and tests"]
+    p = []
+    if not s.pg_rls:
+        p.append("VRO_PG_RLS must be 1: tenant isolation has to be enforced by the database")
+    if not s.database_url_admin:
+        p.append("VRO_DATABASE_URL_ADMIN must be set (a separate role used for audit-chain verification)")
+    elif s.database_url_admin == s.database_url:
+        p.append("VRO_DATABASE_URL_ADMIN must use a different role from VRO_DATABASE_URL")
+    return p
+
+
 def production_problems(s) -> list[str]:
     """Things that must be true before the API serves real traffic. Returned as a list so ops sees every problem at once."""
     p: list[str] = []
@@ -180,8 +195,7 @@ def production_problems(s) -> list[str]:
         p.append("OIDC_ISSUER / OIDC_AUDIENCE must be configured")
     if any(v.startswith(("dev-secret", "change-me")) for v in s.webhook_secrets.values()):
         p.append("webhook secrets are still the defaults (WEBHOOK_SECRET_*)")
-    if not s.database_url and s.db_path == ":memory:":
-        p.append("database is in-memory: data would be lost on restart")
+    p += database_problems(s)
     if not s.platform_tenant:
         p.append("VRO_PLATFORM_TENANT must name the tenant whose administrators operate the platform")
     if s.sanctions_profile == "demo":

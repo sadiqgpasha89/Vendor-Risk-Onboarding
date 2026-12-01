@@ -301,7 +301,9 @@ class ProductionStartup(unittest.TestCase):
         self.tmp.cleanup()
 
     def start(self, **env):
-        with mock.patch.dict(os.environ, {**self.env, **env}):
+        # these tests are about list readiness, on SQLite; the database requirements are covered by tests/test_pg_rls.py
+        with mock.patch.dict(os.environ, {**self.env, **env}), mock.patch("vro.security.database_problems", return_value=[]), \
+                mock.patch("vro.api._verified_services", side_effect=Services):
             return create_app()
 
     def load(self, published=NOW):

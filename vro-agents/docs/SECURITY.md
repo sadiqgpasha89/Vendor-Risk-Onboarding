@@ -6,7 +6,7 @@
 
 **Rate limits.** `RATE_LIMIT_READ/WRITE/UPLOAD` per minute per principal, auth-failure throttle per IP. In-process by default; set `REDIS_URL` for cluster-wide limits.
 
-**Database.** Use `VRO_DATABASE_URL` (app role `vro_app`, non-owner). With `VRO_PG_RLS=1` set up tenant RLS (migration 0003); migrations run with `VRO_DATABASE_URL_ADMIN`.
+**Database.** Production requires PostgreSQL with `VRO_PG_RLS=1` and a non-owner application login; the API verifies this at start-up and in `/readyz` ([POSTGRES.md](POSTGRES.md)).
 
 **Secrets.** Only via env/secret store; never in prompts or logs (`obs.scrub`). PDF worker gets a clean environment.
 

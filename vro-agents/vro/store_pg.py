@@ -12,7 +12,7 @@ Design notes
  * JSON columns are JSONB (psycopg adapts dict/list/str via Jsonb); everything else keeps the SQLite store's types so behaviour matches.
  * Identifiers are always quoted (the `feedback."user"` column is reserved in PostgreSQL).
  * Audit chain: appends take a transaction-level advisory lock so concurrent writers cannot fork the hash chain.
- * RLS (opt-in, VRO_PG_RLS=1): every transaction sets app.tenant_id from the request's tenant scope; no scope => no rows (fail closed).
+ * RLS (VRO_PG_RLS=1, mandatory in production): every transaction sets app.tenant_id from the request's tenant scope; no scope => no rows (fail closed).
  * Hybrid retrieval: `candidate_rows` asks Postgres for the union of top-N by cosine distance (pgvector HNSW) and top-N by ts_rank_cd (GIN);
    the existing Python RRF + rerank then runs on that small set.
 """
@@ -112,8 +112,10 @@ class PgStore:
         self._tl = threading.local()
         kwargs: dict[str, Any] = {"row_factory": dict_row}
         if schema:
-            with psycopg.connect(dsn, autocommit=True) as c:
-                c.execute(f"CREATE SCHEMA IF NOT EXISTS {q_ident(schema)}")
+            with psycopg.connect(admin_dsn if (migrate and admin_dsn) else dsn, autocommit=True) as c:
+                # CREATE SCHEMA needs a database-level privilege even when the schema exists, which the application role must not have
+                if not c.execute("SELECT 1 FROM pg_namespace WHERE nspname=%s", (schema,)).fetchone():
+                    c.execute(f"CREATE SCHEMA IF NOT EXISTS {q_ident(schema)}")
             kwargs["options"] = f"-c search_path={schema},public"
         self._kwargs = kwargs
         self.pool = ConnectionPool(dsn, min_size=min_size, max_size=max_size, kwargs=kwargs, open=True)
@@ -141,6 +143,17 @@ class PgStore:
                 c.execute("SELECT pg_advisory_unlock(%s)", (_MIGRATE_LOCK,))
                 c.commit()
         return applied
+
+    def required_migrations(self) -> list[str]:
+        return [f.name for f in sorted(MIGRATIONS.glob("*.sql")) if self.rls or not f.name.endswith("_rls.sql")]
+
+    def preflight(self, app_role: str = "vro_app") -> list[str]:
+        """Problems that make tenant isolation unreliable on THIS connection's role (empty list = verified)."""
+        from .pg_preflight import preflight
+        if not self.rls:
+            return ["row-level security is not enabled (VRO_PG_RLS=1)"]
+        with self.pool.connection() as c:
+            return preflight(c, self.schema, self.required_migrations(), app_role)
 
     # ---- tenant scope (RLS) ------------------------------------------------------------------------------
     @contextmanager

@@ -47,6 +47,7 @@ class Settings:
     database_url: str = field(default_factory=lambda: os.environ.get("VRO_DATABASE_URL", ""))          # set => PostgreSQL, else SQLite
     database_url_admin: str = field(default_factory=lambda: os.environ.get("VRO_DATABASE_URL_ADMIN", ""))   # owner/system role: migrations, audit verification
     pg_rls: bool = field(default_factory=lambda: os.environ.get("VRO_PG_RLS", "0") == "1")
+    pg_app_role: str = field(default_factory=lambda: os.environ.get("VRO_PG_APP_ROLE", "vro_app"))   # role the app login must belong to
     pg_schema: str = field(default_factory=lambda: os.environ.get("VRO_PG_SCHEMA", ""))
     pg_pool_max: int = field(default_factory=lambda: int(_f("VRO_PG_POOL_MAX", 10)))
     # Embeddings for retrieval. "hashing" = offline stand-in. Others: ollama | google | openai (see vro/embeddings.py).
