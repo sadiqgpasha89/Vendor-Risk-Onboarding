@@ -262,29 +262,28 @@ Residual                  14.5  (LOW by number alone)
 </section>
 
 <section id="layers">
-  <h2>Two layers in one repository</h2>
+  <h2>One canonical application</h2>
   <div class="two">
-    <div class="card"><span class="tag">src/</span><h3>Platform layer</h3><p>FastAPI service with a LangChain/LangGraph multi-agent workflow: document processor, then KYC, compliance and risk agents in parallel, a report generator, a supervisor with a human gate and reflection loop. Hybrid rules + ML risk engine, prompt registry, LLM observability, stakeholder dashboard.</p></div>
-    <div class="card"><span class="tag">vro-agents/</span><h3>Evidence-first reference build</h3><p>Deterministic workflow engine, policy-as-data, claim ledger, sanctions screening, sandboxed PDF worker, LLM gateway, and an eval suite that gates merges. The stricter design: no auto-approve path exists.</p></div>
+    <div class="card"><span class="tag">vro-agents/</span><h3>Canonical application</h3><p>Deterministic workflow engine, policy-as-data, claim ledger, sanctions screening, sandboxed PDF worker, LLM gateway, and an eval suite that gates merges. No auto-approve path exists.</p></div>
+    <div class="card"><span class="tag">legacy/</span><h3>Archived platform layer</h3><p>The earlier FastAPI + LangGraph service, with its hybrid risk engine, prompt registry and dashboard. Kept for demonstration only; not a supported deployment.</p></div>
   </div>
 </section>
 
 <section id="start">
   <h2>Explore it</h2>
-  <details open><summary>Run the platform layer</summary>
+  <details open><summary>Run the application</summary>
 <pre><code>git clone https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding.git
 cd Vendor-Risk-Onboarding
-python -m venv venv &amp;&amp; source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-make run</code></pre></details>
+make install
+make run          # http://localhost:8000</code></pre></details>
   <details><summary>Docs</summary>
     <ul>
       <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/medium-article-vendor-risk.md">Full article: architecture and findings</a></li>
       <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/vendor-risk-diagrams.md">Mermaid diagrams</a></li>
-      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/docs/architecture.md">Platform architecture</a></li>
-      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/tree/main/vro-agents">vro-agents reference implementation</a></li>
-      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/QUICK_START.md">Quick start</a></li>
+      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/vro-agents/docs/ARCHITECTURE.md">Architecture</a></li>
+      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/vro-agents/docs/API.md">API reference</a></li>
+      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding/blob/main/docs/MIGRATION.md">Migrating from the legacy API</a></li>
+      <li><a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding#quick-start">Quick start</a></li>
     </ul></details>
 </section>
 
@@ -293,7 +292,7 @@ make run</code></pre></details>
 
 <footer>
   <div class="wrap">
-    Built with LangGraph, FastAPI and PostgreSQL &middot; MIT licensed &middot;
+    Built with Python, Starlette and PostgreSQL &middot; MIT licensed &middot;
     <a href="https://github.com/sadiqgpasha89/Vendor-Risk-Onboarding">github.com/sadiqgpasha89/Vendor-Risk-Onboarding</a>
   </div>
 </footer>

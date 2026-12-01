@@ -1,121 +1,53 @@
-.PHONY: help install dev run test lint format clean docker-build docker-up docker-down db-init db-migrate evals
+# Root developer commands for the canonical application in vro-agents/. The archived FastAPI app lives in legacy/ and is not built from here.
+APP := vro-agents
+VENV := $(CURDIR)/.venv
+PY ?= $(if $(wildcard $(VENV)/bin/python),$(VENV)/bin/python,python3)
+SMOKE_URL ?= http://127.0.0.1:8000
+
+.PHONY: help install synth test evals contracts lint ci run demo smoke smoke-up build up down logs clean
 
 help:
-	@echo "Vendor Risk Onboarding - Available Commands"
-	@echo "==========================================="
-	@echo ""
-	@echo "Setup:"
-	@echo "  make install          - Install dependencies"
-	@echo "  make install-dev      - Install dev dependencies"
-	@echo ""
-	@echo "Database:"
-	@echo "  make db-init          - Initialize database"
-	@echo "  make db-migrate       - Run database migrations"
-	@echo "  make db-drop          - Drop all tables (WARNING)"
-	@echo ""
-	@echo "Development:"
-	@echo "  make dev              - Run development server"
-	@echo "  make run              - Run production server"
-	@echo ""
-	@echo "Testing:"
-	@echo "  make test             - Run tests"
-	@echo "  make test-coverage    - Run tests with coverage"
-	@echo ""
-	@echo "Quality:"
-	@echo "  make lint             - Run linters"
-	@echo "  make format           - Format code"
-	@echo "  make type-check       - Run type checking"
-	@echo ""
-	@echo "LLMOps:"
-	@echo "  make evals            - Run evaluations"
-	@echo "  make evals-report     - Generate evaluation report"
-	@echo ""
-	@echo "Docker:"
-	@echo "  make docker-build     - Build Docker images"
-	@echo "  make docker-up        - Start Docker containers"
-	@echo "  make docker-down      - Stop Docker containers"
-	@echo "  make docker-logs      - View Docker logs"
-	@echo ""
-	@echo "Utilities:"
-	@echo "  make clean            - Clean build artifacts"
-	@echo "  make requirements     - Freeze requirements"
+	@echo "make install    create .venv and install the app with dev and prod extras"
+	@echo "make test       unit + integration tests (PostgreSQL tests run when VRO_TEST_DATABASE_URL is set)"
+	@echo "make evals      evaluation suite with merge gates"
+	@echo "make contracts  export JSON schemas"
+	@echo "make lint       ruff"
+	@echo "make ci         synth, contracts, test, evals, live-eval plumbing check"
+	@echo "make run        canonical API + UI on http://localhost:8000"
+	@echo "make demo       run every synthetic scenario from the CLI"
+	@echo "make smoke      start the API as Docker does and drive a case through it"
+	@echo "make smoke-up   run the smoke test against the running stack (SMOKE_URL)"
+	@echo "make build      build the container image"
+	@echo "make up / down / logs   local Docker Compose stack (API + PostgreSQL + Redis)"
 
 install:
-	python -m venv venv
-	. venv/bin/activate && pip install --upgrade pip setuptools wheel
-	. venv/bin/activate && pip install -r requirements.txt
+	python3 -m venv $(VENV)
+	$(VENV)/bin/pip install --upgrade pip
+	$(VENV)/bin/pip install -e "$(APP)[dev,prod]"
 
-install-dev:
-	. venv/bin/activate && pip install -r requirements.txt
-	. venv/bin/activate && pip install -r requirements-dev.txt
-
-dev:
-	python -m uvicorn src.api.main:app --reload --host 0.0.0.0 --port 8000
-
-run:
-	python -m uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --workers 4
-
-db-init:
-	python -c "from src.db.connection import init_db; init_db(); print('Database initialized')"
-
-db-migrate:
-	alembic upgrade head
-
-db-drop:
-	python -c "from src.db.connection import drop_db; drop_db(); print('Database dropped')"
-
-test:
-	pytest tests/ -v
-
-test-coverage:
-	pytest tests/ --cov=src --cov-report=html --cov-report=term-missing
+synth test evals contracts demo ci run:
+	$(MAKE) -C $(APP) $@ PY="$(PY)"
 
 lint:
-	flake8 src tests
-	isort --check-only src tests
+	cd $(APP) && $(PY) -m ruff check .
 
-format:
-	black src tests
-	isort src tests
+smoke:
+	$(MAKE) -C $(APP) smoke PY="$(PY)"
 
-type-check:
-	mypy src --ignore-missing-imports
+smoke-up:
+	cd $(APP) && $(PY) -m tools.smoke --url $(SMOKE_URL)
 
-evals:
-	python -m src.evals.run_evals
+build:
+	docker build -t vro-agents:local -f $(APP)/Dockerfile $(APP)
 
-evals-report:
-	python -m src.evals.run_evals --generate-report
+up:
+	docker compose up -d --build --wait
 
-docker-build:
-	docker-compose build
+down:
+	docker compose down
 
-docker-up:
-	docker-compose up -d
-
-docker-down:
-	docker-compose down
-
-docker-logs:
-	docker-compose logs -f
-
-docker-clean:
-	docker-compose down -v
+logs:
+	docker compose logs -f
 
 clean:
-	find . -type d -name __pycache__ -exec rm -rf {} +
-	find . -type f -name "*.pyc" -delete
-	rm -rf .pytest_cache
-	rm -rf .mypy_cache
-	rm -rf htmlcov
-	rm -rf dist build *.egg-info
-
-requirements:
-	pip freeze > requirements.txt
-
-.env:
-	cp .env.example .env
-	@echo "Created .env file. Please update with your configuration."
-
-setup: install .env db-init
-	@echo "Setup complete! Run 'make dev' to start development server"
+	find $(APP) -type d -name __pycache__ -exec rm -rf {} +
