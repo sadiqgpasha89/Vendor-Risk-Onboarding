@@ -1,16 +1,16 @@
 # Gates, roles, SLAs, required evidence per tier (plan §6.8, §3.4, §5.5). Policy-as-data.
 policy_pack_version_label: "default-1"
-roles:
-  sponsor: {can: [create_case, answer_sponsor_question]}
-  analyst: {can: [read, upload, gate:G0, answer_question, comms_draft]}
-  senior_analyst: {can: [read, upload, gate:G0, gate:G2, gate:G3, answer_question, comms_draft]}
-  aml: {can: [read, gate:G1]}
-  infosec: {can: [read, gate:G3, answer_question]}
-  legal: {can: [read, gate:G3, answer_question]}
-  manager: {can: [read, gate:G4_T3, gate:G4_T4]}
-  senior_risk: {can: [read, gate:G4_T2, gate:G4_T3, gate:G4_T4]}
-  committee: {can: [read, gate:G4_T1, gate:G4_T2, gate:G4_T3, gate:G4_T4]}
-  head_tprm: {can: [read, gate:GX]}
+roles:   # permission matrix: docs/ACCESS_CONTROL.md. "read" = every case of the tenant; "read_own" = only cases the user requested
+  sponsor: {can: [create_case, read_own, answer_sponsor_question, finding_dispute]}
+  analyst: {can: [read, upload, gate:G0, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft]}
+  senior_analyst: {can: [read, upload, gate:G0, gate:G2, gate:G3, case_advance, case_hold, material_change, contracting, finding_disposition, finding_dispute, answer_question, comms_draft]}
+  aml: {can: [read, gate:G1, answer_addressed]}
+  infosec: {can: [read, gate:G3, material_change, finding_disposition, finding_dispute, answer_question]}
+  legal: {can: [read, gate:G3, contracting, material_change, finding_disposition, finding_dispute, answer_question]}
+  manager: {can: [read, gate:G4_T3, gate:G4_T4, finding_disposition, answer_addressed]}
+  senior_risk: {can: [read, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed]}
+  committee: {can: [read, gate:G4_T1, gate:G4_T2, gate:G4_T3, gate:G4_T4, finding_disposition, accept_high_risk, answer_addressed]}
+  head_tprm: {can: [read, gate:GX, answer_addressed]}
   admin: {can: [read, admin, kill_switch, policy_activate]}
   auditor: {can: [read, audit_export]}
 gate_roles:   # which roles may decide each gate

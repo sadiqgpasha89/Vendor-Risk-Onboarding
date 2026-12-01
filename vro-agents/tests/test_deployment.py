@@ -8,7 +8,7 @@ import yaml
 
 from tests.helpers import fresh
 from tools import smoke
-from vro.api import build_app
+from vro.api import ANY_GATE, AUTHZ, build_app
 
 APP = Path(__file__).resolve().parent.parent
 REPO = APP.parent
@@ -26,6 +26,10 @@ class LaunchPath(unittest.TestCase):
         for r in build_app(fresh()[0]).routes:
             for m in sorted((getattr(r, "methods", None) or set()) - {"HEAD"}):
                 self.assertIn(f"| {m} | `{r.path}` |", doc)
+        for m, path, _, perms in AUTHZ:                      # and states the permission the code enforces
+            row = next(x for x in doc.splitlines() if x.startswith(f"| {m} | `{path}` |"))
+            for p in perms if perms != ANY_GATE else ():
+                self.assertIn(f"`{p}`", row, row)
 
     def test_probe_routes_exist(self):
         routes = {r.path for r in build_app(fresh()[0]).routes if hasattr(r, "path")}

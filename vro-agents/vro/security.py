@@ -182,6 +182,8 @@ def production_problems(s) -> list[str]:
         p.append("webhook secrets are still the defaults (WEBHOOK_SECRET_*)")
     if not s.database_url and s.db_path == ":memory:":
         p.append("database is in-memory: data would be lost on restart")
+    if not s.platform_tenant:
+        p.append("VRO_PLATFORM_TENANT must name the tenant whose administrators operate the platform")
     if s.sanctions_profile == "demo":
         p.append("VRO_SANCTIONS_PROFILE=demo allows synthetic sanctions data: unset it")
     if any(v.startswith(("dev-secret", "change-me")) for v in s.sanctions_source_secrets.values()):

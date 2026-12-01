@@ -7,6 +7,9 @@ There is **no automatic data migration**. The two data models differ in ownershi
 tenant owner or verifiable evidence, so importing them would manufacture provenance. Re-onboard active vendors as new cases and upload their
 evidence again. Keep a backup of the legacy database for as long as your record-retention policy requires.
 
+The legacy API is **disabled**: it refuses to start unless `LEGACY_DEMO_ENABLED=1`, and always refuses in production or staging.
+The canonical access-control model is in [ACCESS_CONTROL.md](../vro-agents/docs/ACCESS_CONTROL.md).
+
 ## Endpoint mapping
 
 | Legacy | Canonical |

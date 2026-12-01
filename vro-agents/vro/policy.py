@@ -64,6 +64,19 @@ class PolicyEngine:
         r = self.gates["roles"].get(role)
         return bool(r) and (permission in r["can"])
 
+    def require(self, role: str, *permissions: str) -> None:
+        """Allow if the role holds ANY of the permissions."""
+        if not any(self.role_can(role, p) for p in permissions):
+            raise PolicyError("E_ROLE", f"role '{role}' lacks permission '{' or '.join(permissions)}'")
+
+    def decides_any_gate(self, role: str) -> bool:
+        return any(role in roles for roles in self.gates["gate_roles"].values())
+
+    def check_not_requester(self, actor_id: str, requester_id: str) -> None:
+        """Segregation of duties: whoever asked for the vendor takes no risk decision on it."""
+        if actor_id == requester_id:
+            raise PolicyError("E_SOD", "segregation of duties: the requester cannot take risk decisions on their own case")
+
     def gate_name(self, gate: str, tier: int | None) -> str:
         return f"G4_T{tier}" if gate == "G4" and tier else gate
 

@@ -2,6 +2,10 @@
 
 import pytest
 import uuid
+import os
+
+os.environ.setdefault("LEGACY_DEMO_ENABLED", "1")
+
 from fastapi.testclient import TestClient
 
 from src.api.main import app

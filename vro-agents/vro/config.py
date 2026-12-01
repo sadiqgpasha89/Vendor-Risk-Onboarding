@@ -83,6 +83,8 @@ class Settings:
     # production and staging always use "approved".
     sanctions_profile: str = field(default_factory=lambda: os.environ.get("VRO_SANCTIONS_PROFILE", ""))
     sanctions_config: str = field(default_factory=lambda: os.environ.get("VRO_SANCTIONS_CONFIG", ""))
+    # The operator's own tenant: only its administrators may use actions that affect every tenant. Required in production.
+    platform_tenant: str = field(default_factory=lambda: os.environ.get("VRO_PLATFORM_TENANT", ""))
     # LLM gateway. "rules" = offline deterministic provider (no network).
     # Live providers: ollama | google | openai (any OpenAI-compatible server) | anthropic.  See .env.example.
     llm_provider: str = field(default_factory=lambda: os.environ.get("LLM_PROVIDER", "rules"))
@@ -117,6 +119,7 @@ class Settings:
     dev_auth: bool = field(default_factory=lambda: os.environ.get("VRO_DEV_AUTH", "1") == "1")
 
     def __post_init__(self) -> None:
+        self.platform_tenant = self.platform_tenant or ("t_demo" if self.app_env in LOCAL_ENVS else "")
         self.sanctions_profile = self.sanctions_profile or ("demo" if self.app_env in LOCAL_ENVS else "approved")
         defaults = {"ollama": ("llama3.2:3b", "llama3.1:8b", "qwen2.5:14b"),
                     "google": ("gemini-2.0-flash", "gemini-2.0-flash", "gemini-2.5-pro"),

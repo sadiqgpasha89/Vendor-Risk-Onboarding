@@ -66,6 +66,25 @@ class Workflow:
             raise NotFound(case_id)
         return c
 
+    def visible(self, case_id: str, actor: Actor) -> dict:
+        """A case the actor may read. A case outside the tenant, or someone else's case for a role limited to its own, does not exist."""
+        c = self._scoped(case_id, actor)
+        if not self.policy.role_can(actor.role, "read"):
+            self.policy.require(actor.role, "read_own")
+            if c["requester_id"] != actor.user_id:
+                raise NotFound(case_id)
+        return c
+
+    def _authorised(self, case_id: str, actor: Actor, *permissions: str) -> dict:
+        c = self.visible(case_id, actor)
+        self.policy.require(actor.role, *permissions)
+        return c
+
+    def request_advance(self, actor: Actor, case_id: str) -> dict:
+        """A person asking the engine to run. (The engine itself calls advance() after other, separately authorised actions.)"""
+        self._authorised(case_id, actor, "case_advance")
+        return self.advance(case_id)
+
     def _ctx(self, case: dict, **upd) -> dict:
         ctx = dict(case.get("context") or {})
         ctx.update(upd)
@@ -364,6 +383,8 @@ class Workflow:
     def decide_gate(self, actor: Actor, case_id: str, gate: str, d: GateDecision) -> dict:
         case = self._scoped(case_id, actor)
         gate = gate.upper()
+        if gate in ("G2", "G3"):
+            self.policy.check_not_requester(actor.user_id, case["requester_id"])
         if gate == "G4":
             gate = "G4"
         handler = {"G0": self._g0, "G2": self._g2, "G3": self._g3, "G4": self._g4}.get(gate)
@@ -379,6 +400,10 @@ class Workflow:
     def _g0(self, case, actor, d):
         if case["state"] != "INTAKE_REVIEW" or not self._task(case["case_id"], "G0"):
             raise PolicyError("E_STATE", "no open G0 task")
+        if d.decision == "CONFIRM" and d.subject and d.subject != case["vendor_id"]:
+            # the id comes from the client: it must be a vendor of this tenant, or a case could be linked to another tenant's records
+            if not self.store.one("SELECT 1 x FROM vendor WHERE vendor_id=? AND tenant_id=?", (d.subject, case["tenant_id"])):
+                raise NotFound(d.subject)
         self._decide(case, "G0", actor, d)
         if d.decision == "CONFIRM" and d.subject:
             self._link(case, d.subject, actor.user_id)
@@ -422,8 +447,7 @@ class Workflow:
     @case_locked
     def complete_contracting(self, actor: Actor, case_id: str, note: str = "contract negotiated") -> dict:
         case = self._scoped(case_id, actor)
-        if actor.role not in ("analyst", "senior_analyst", "legal"):
-            raise PolicyError("E_ROLE", "only analyst/senior_analyst/legal may complete contracting")
+        self.policy.require(actor.role, "contracting")
         if case["state"] != "CONTRACTING":
             raise PolicyError("E_STATE", "case is not in CONTRACTING")
         self.ensure_current_screening(case)
@@ -460,6 +484,7 @@ class Workflow:
     def decide_screening(self, actor: Actor, case_id: str, screening_id: str, decision: str, rationale: str) -> dict:
         case = self._scoped(case_id, actor)
         self.policy.check_gate_actor("G1", case["final_tier"], actor.role)
+        self.policy.check_not_requester(actor.user_id, case["requester_id"])
         if decision not in ("CLEAR", "CONFIRM_MATCH"):
             raise PolicyError("E_DECISION", "G1 accepts CLEAR or CONFIRM_MATCH")
         if len(rationale.strip()) < 10:
@@ -513,16 +538,15 @@ class Workflow:
     # ------------------------------------------------------------------ findings / questions / feedback
     @case_locked
     def disposition_finding(self, actor: Actor, case_id: str, finding_id: str, action: str, rationale: str, expires_at: str | None = None) -> dict:
-        case = self._scoped(case_id, actor)
+        case = self._authorised(case_id, actor, "finding_disposition")
+        self.policy.check_not_requester(actor.user_id, case["requester_id"])
         f = self.store.one("SELECT * FROM findings WHERE finding_id=? AND case_id=?", (finding_id, case_id))
         if not f:
             raise NotFound(finding_id)
         if action not in ("REMEDIATED", "ACCEPT_RISK"):
             raise PolicyError("E_DECISION", "finding disposition must be REMEDIATED or ACCEPT_RISK")
-        if actor.role not in ("analyst", "senior_analyst", "infosec", "legal", "senior_risk", "committee", "manager"):
-            raise PolicyError("E_ROLE", "role cannot disposition findings")
         if action == "ACCEPT_RISK":
-            if f["severity"] in ("CRITICAL", "HIGH") and actor.role not in ("senior_risk", "committee"):
+            if f["severity"] in ("CRITICAL", "HIGH") and not self.policy.role_can(actor.role, "accept_high_risk"):
                 raise PolicyError("E_ROLE", "accepting a HIGH/CRITICAL risk needs senior_risk or committee")
             if not expires_at or not parse_date(expires_at) or parse_date(expires_at) <= now().date():
                 raise PolicyError("E_EXCEPTION_EXPIRY", "a risk exception needs a future expiry date")
@@ -534,7 +558,7 @@ class Workflow:
 
     @case_locked
     def dispute_finding(self, actor: Actor, case_id: str, finding_id: str, reason: str) -> dict:
-        case = self._scoped(case_id, actor)
+        case = self._authorised(case_id, actor, "finding_dispute")
         f = self.store.one("SELECT * FROM findings WHERE finding_id=? AND case_id=?", (finding_id, case_id))
         if not f:
             raise NotFound(finding_id)
@@ -546,40 +570,47 @@ class Workflow:
 
     @case_locked
     def answer_question(self, actor: Actor, case_id: str, question_id: str, answer: str) -> dict:
-        case = self._scoped(case_id, actor)
+        case = self._authorised(case_id, actor, "answer_question", "answer_sponsor_question", "answer_addressed")
         q = self.store.one("SELECT * FROM questions WHERE question_id=? AND case_id=?", (question_id, case_id))
         if not q:
             raise NotFound(question_id)
+        addressed = q["to_role"] == actor.role and (self.policy.role_can(actor.role, "answer_addressed")
+                                                    or self.policy.role_can(actor.role, "answer_sponsor_question"))
+        if not (self.policy.role_can(actor.role, "answer_question") or addressed):
+            raise PolicyError("E_ROLE", f"this question is addressed to '{q['to_role']}'")
         self.store.update("questions", "question_id", question_id, {"status": "ANSWERED", "answer": answer, "answered_by": actor.user_id})
         self.store.audit(case["tenant_id"], actor.user_id, "human", "QUESTION_ANSWERED", "question", question_id, {})
         return self.store.get("questions", "question_id", question_id)
 
     @case_locked
     def proceed_with_gaps(self, actor: Actor, case_id: str) -> dict:
-        case = self._scoped(case_id, actor)
-        if actor.role not in ("analyst", "senior_analyst"):
-            raise PolicyError("E_ROLE", "only analysts may proceed with documented gaps")
+        case = self._authorised(case_id, actor, "case_advance")
         self._ctx(case, proceed_with_gaps=True)
         self.store.audit(case["tenant_id"], actor.user_id, "human", "PROCEED_WITH_GAPS", "case", case_id, {"missing": self.missing_docs(case)})
         return self.advance(case_id)
 
     @case_locked
     def hold(self, actor: Actor, case_id: str, reason: str) -> dict:
-        case = self._scoped(case_id, actor)
+        case = self._authorised(case_id, actor, "case_hold")
         self._to(case, "ON_HOLD", actor.user_id, reason)
         self.store.update("cases", "case_id", case_id, {"hold_reason": reason})
+        self._ctx(self.case(case_id), held_from=case["state"])
         return self.case(case_id)
 
     @case_locked
-    def resume(self, actor: Actor, case_id: str, to: str = "DUE_DILIGENCE") -> dict:
-        case = self._scoped(case_id, actor)
+    def resume(self, actor: Actor, case_id: str, to: str | None = None) -> dict:
+        case = self._authorised(case_id, actor, "case_hold")
+        held_from = (case.get("context") or {}).get("held_from")
+        if to and to != held_from:                 # resuming anywhere else would skip intake review, screening or tiering
+            raise PolicyError("E_STATE", f"a held case resumes at the stage it was held from ({held_from})")
+        to = held_from or "INTAKE_REVIEW"
         self._to(case, to, actor.user_id, "resumed")
         return self.advance(case_id)
 
     # ------------------------------------------------------------------ continuous monitoring / sweeps
     @case_locked
     def material_change(self, actor: Actor, case_id: str, kind: str) -> dict:
-        case = self._scoped(case_id, actor)
+        case = self._authorised(case_id, actor, "material_change")
         self.svc.ledger.on_material_change(case["tenant_id"], case["vendor_id"], kind)
         if case["state"] in ("MONITORING", "HUMAN_REVIEW", "VERIFICATION"):
             self._close_task(case_id, "G3", "system")
