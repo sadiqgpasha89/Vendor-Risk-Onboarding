@@ -18,17 +18,17 @@ Source of truth: `policy/packs/default/gates.yaml` (this table is checked by a t
 | Role | Permissions |
 |---|---|
 | `sponsor` | `create_case`, `read_own`, `answer_sponsor_question`, `finding_dispute` |
-| `analyst` | `read`, `upload`, `gate:G0`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft` |
-| `senior_analyst` | `read`, `upload`, `gate:G0`, `gate:G2`, `gate:G3`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft` |
+| `analyst` | `read`, `upload`, `gate:G0`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download` |
+| `senior_analyst` | `read`, `upload`, `gate:G0`, `gate:G2`, `gate:G3`, `case_advance`, `case_hold`, `material_change`, `contracting`, `finding_disposition`, `finding_dispute`, `answer_question`, `comms_draft`, `document_download`, `evidence_waive` |
 | `aml` | `read`, `gate:G1`, `answer_addressed` |
-| `infosec` | `read`, `gate:G3`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question` |
-| `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question` |
+| `infosec` | `read`, `gate:G3`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download` |
+| `legal` | `read`, `gate:G3`, `contracting`, `material_change`, `finding_disposition`, `finding_dispute`, `answer_question`, `document_download` |
 | `manager` | `read`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `answer_addressed` |
-| `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed` |
-| `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed` |
+| `senior_risk` | `read`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive` |
+| `committee` | `read`, `gate:G4_T1`, `gate:G4_T2`, `gate:G4_T3`, `gate:G4_T4`, `finding_disposition`, `accept_high_risk`, `answer_addressed`, `evidence_waive` |
 | `head_tprm` | `read`, `gate:GX`, `answer_addressed` |
-| `admin` | `read`, `admin`, `kill_switch`, `policy_activate` |
-| `auditor` | `read`, `audit_export` |
+| `admin` | `read`, `admin`, `kill_switch`, `policy_activate`, `document_delete` |
+| `auditor` | `read`, `audit_export`, `document_download` |
 
 | Gate | Decided by | Gate | Decided by |
 |---|---|---|---|
@@ -46,6 +46,7 @@ auditor = `auditor`; administrator = `admin`.
 * The requester of a case takes no risk decision on it (G1, G2, G3, finding disposition, G4, GX).
 * The G3 preparer cannot give the G4 approval.
 * Accepting a HIGH or CRITICAL risk needs `accept_high_risk`, a rationale and a future expiry.
+* Evidence waivers need `evidence_waive`; the requester cannot waive evidence for their own case.
 * Policy activation needs a second administrator and a passing evaluation run.
 * A held case resumes only at the stage it was held from.
 
@@ -62,4 +63,5 @@ integration: whoever holds its secret can upload for any tenant, so give it only
 * Anyone who was acting without the permission above (for example holding, resuming or advancing cases) now receives 403.
 * Set `VRO_PLATFORM_TENANT` in production.
 * Custom policy packs must add the new permissions (`read_own`, `case_advance`, `case_hold`, `material_change`, `contracting`,
-  `finding_disposition`, `finding_dispute`, `answer_addressed`, `accept_high_risk`) or those actions will be refused.
+  `finding_disposition`, `finding_dispute`, `answer_addressed`, `accept_high_risk`, `document_download`,
+  `evidence_waive`, `document_delete`) or those actions will be refused.

@@ -264,6 +264,8 @@ class Concurrency(ApiBase):
 
 
 class Jobs(ApiBase):
+    embedded_workers = 1
+
     def test_async_advance_returns_202_and_completes(self):
         cid, docs = self.new_case()
         for n, b in docs.items():

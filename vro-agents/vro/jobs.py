@@ -202,10 +202,12 @@ class Worker:
     """Runs jobs with bounded concurrency. `stop()` drains: no new claims, running jobs get `drain_s`, the rest are handed back."""
 
     def __init__(self, queue: JobQueue, handlers: dict[str, Handler], *, concurrency: int = 4, poll_s: float = 0.5, worker_id: str | None = None,
-                 on_tick: Callable[[], None] | None = None):
+                 on_tick: Callable[[], None] | None = None, limits: dict[str, int] | None = None):
         self.q, self.handlers, self.concurrency, self.poll_s = queue, handlers, max(1, concurrency), poll_s
         self.id = worker_id or "w_" + uuid.uuid4().hex[:10]
         self.on_tick = on_tick
+        self.limits = limits or {}                             # kind -> most jobs of that kind running at once in this process
+        self._claiming = threading.Lock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._active: dict[str, dict] = {}
@@ -213,11 +215,15 @@ class Worker:
 
     def run_one(self) -> bool:
         """Claim and execute one job in the calling thread. False when nothing was ready."""
-        job = self.q.claim(self.id, list(self.handlers))
-        if not job:
-            return False
-        with self._lock:
-            self._active[job["job_id"]] = job
+        with self._claiming:                                   # one claim at a time keeps the per-kind limits exact
+            with self._lock:
+                running = [j["kind"] for j in self._active.values()]
+            kinds = [k for k in self.handlers if running.count(k) < self.limits.get(k, self.concurrency)]
+            job = self.q.claim(self.id, kinds) if kinds else None
+            if not job:
+                return False
+            with self._lock:
+                self._active[job["job_id"]] = job
         finished = threading.Event()
         beat = threading.Thread(target=self._heartbeat, args=(job, finished), daemon=True)
         beat.start()

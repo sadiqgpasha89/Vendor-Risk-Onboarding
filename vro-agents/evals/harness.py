@@ -66,6 +66,9 @@ def drive(svc: Services, wf: Workflow, key: str, *, finish: bool = True, intake_
             wf.complete_contracting(ANALYST, cid)
         elif st == "FINAL_APPROVAL":
             tier = case["final_tier"] or 2
+            for b in wf.evidence_blockers(case):             # scenarios with absent evidence need the explicit human waiver
+                if b["kind"] == "missing":
+                    wf.waive_evidence(SENIOR, cid, "simulated: gap accepted for this synthetic scenario", doc_type=b["doc_type"])
             try:
                 wf.decide_gate(APPROVERS[tier], cid, "G4", GateDecision(decision="APPROVE", rationale="approved after review"))
             except PolicyError as e:

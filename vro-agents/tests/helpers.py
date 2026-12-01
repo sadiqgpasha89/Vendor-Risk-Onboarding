@@ -13,7 +13,7 @@ FROZEN = datetime(2026, 10, 24, 9, 0, tzinfo=timezone.utc)
 
 def fresh():
     set_now(FROZEN)
-    svc = Services(Settings(db_path=":memory:", llm_provider="rules", app_env="test"))
+    svc = Services(Settings(db_path=":memory:", llm_provider="rules", app_env="test", job_embedded_workers=0))
     return svc, Workflow(svc)
 
 

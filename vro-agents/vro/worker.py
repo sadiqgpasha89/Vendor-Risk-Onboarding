@@ -24,7 +24,8 @@ ALIVE_FILE = Path(os.environ.get("VRO_WORKER_ALIVE_FILE", "/tmp/vro-worker-alive
 
 def build_worker(svc: Services, **kw) -> Worker:
     wf = Workflow(svc)
-    return Worker(svc.jobs, build_handlers(svc, wf), concurrency=kw.pop("concurrency", svc.settings.job_workers), **kw)
+    return Worker(svc.jobs, build_handlers(svc, wf), concurrency=kw.pop("concurrency", svc.settings.job_workers),
+                  limits={"document": svc.settings.job_document_concurrency}, **kw)
 
 
 def main() -> int:

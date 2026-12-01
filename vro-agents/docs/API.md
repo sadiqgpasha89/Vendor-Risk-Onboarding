@@ -16,8 +16,11 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | POST | `/v1/cases` | `create_case` | Create a case from a `VendorIntake` body (`Idempotency-Key` supported) |
 | GET | `/v1/cases` | `read` or `read_own` | List the tenant's cases; `?state=` |
 | GET | `/v1/cases/{cid}` | `read` or `read_own` | Case view: tasks, assessment, documents, findings, timeline |
-| POST | `/v1/cases/{cid}/documents` | `upload` | JSON `{filename, content_base64, doc_type?}` or raw body with `X-Filename` |
+| POST | `/v1/cases/{cid}/documents` | `upload` | JSON `{filename, content_base64, doc_type?}` or raw body with `X-Filename`. 201 processed, 202 queued, 422 refused, 503 storage failed |
 | GET | `/v1/cases/{cid}/documents/{did}` | `read` or `read_own` | Sanitised page text and citations |
+| GET | `/v1/cases/{cid}/documents/{did}/original` | `document_download` | The stored bytes (never for unscanned or quarantined files) |
+| POST | `/v1/cases/{cid}/documents/{did}/delete` | `document_delete` | Delete content with `rationale` (see DOCUMENTS.md) |
+| POST | `/v1/cases/{cid}/evidence-waivers` | `evidence_waive` | Waive `doc_type` or set aside `doc_id`, with `rationale`, optional `expires_at` |
 | GET | `/v1/cases/{cid}/claims` | `read` or `read_own` | Claims with evidence; `?predicate=&status=` |
 | POST | `/v1/cases/{cid}/gates/{gate}` | a gate role | Decide G0, G2, G3, G4 or request GX (`GateDecision` body) |
 | POST | `/v1/cases/{cid}/screening/{sid}` | `gate:G1` | Disposition a screening match |

@@ -25,10 +25,15 @@ def list_update(entities, version="v2", published="2026-10-24T09:00:00+00:00", s
 
 
 class ApiBase(Base):
+    embedded_workers = 0                 # tests drive queued jobs themselves unless they want a background worker
+
     def setUp(self):
         super().setUp()
+        self.svc.settings.job_embedded_workers = self.embedded_workers
         self.app = build_app(self.svc)
         self.c = Client(self.app)
+        if self.app.state.embedded_worker:
+            self.addCleanup(self.app.state.embedded_worker.stop, 5)
 
     def new_case(self, key="clean_t2", token=SP, patch=None):
         intake, _, docs = load(key)

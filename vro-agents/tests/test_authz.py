@@ -82,6 +82,8 @@ class SponsorsSeeOnlyTheirOwnCases(ApiBase):
 
 
 class CrossTenant(ApiBase):
+    embedded_workers = 1
+
     def test_another_tenant_cannot_read_modify_upload_launch_or_export(self):
         cid, docs = self.new_case()
         for n, b in docs.items():

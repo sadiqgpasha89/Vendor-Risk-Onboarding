@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS documents(doc_id TEXT PRIMARY KEY, tenant_id TEXT, ca
   filename TEXT, mime TEXT, sha256 TEXT, size INTEGER, quarantine_status TEXT, hidden_text_flag INTEGER,
   injection_flags TEXT, page_count INTEGER, period_start TEXT, period_end TEXT, valid_until TEXT, supersedes_doc_id TEXT,
   uploaded_by TEXT, uploaded_at TEXT, raw_text TEXT, clean_text TEXT, language TEXT, version INTEGER, processed INTEGER DEFAULT 0,
-  ocr_quality TEXT, parse_meta TEXT);
+  ocr_quality TEXT, parse_meta TEXT, storage_key TEXT, status_reason TEXT, processed_at TEXT, requested_type TEXT);
+CREATE TABLE IF NOT EXISTS document_blobs(storage_key TEXT NOT NULL, seq INTEGER NOT NULL, tenant_id TEXT NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY(storage_key, seq));
+CREATE TABLE IF NOT EXISTS evidence_waivers(waiver_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, doc_type TEXT, doc_id TEXT,
+  rationale TEXT, waived_by TEXT, role TEXT, created_at TEXT, expires_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_doc_vendor_sha ON documents(vendor_id, sha256);
 CREATE TABLE IF NOT EXISTS doc_chunks(chunk_id TEXT PRIMARY KEY, tenant_id TEXT, doc_id TEXT, vendor_id TEXT, parent_chunk_id TEXT,
   level INTEGER, strategy TEXT, section_path TEXT, page_from INTEGER, page_to INTEGER, text TEXT, token_count INTEGER,
@@ -163,7 +167,7 @@ class Store:
 
     def _add_missing_columns(self) -> None:
         """Forward-only column additions for databases created by an older build (CREATE TABLE IF NOT EXISTS never alters a table)."""
-        added = {"documents": ("ocr_quality TEXT", "parse_meta TEXT"), "screening_results": ("superseded_at TEXT", "stale_reason TEXT"),
+        added = {"documents": ("ocr_quality TEXT", "parse_meta TEXT", "storage_key TEXT", "status_reason TEXT", "processed_at TEXT", "requested_type TEXT"), "screening_results": ("superseded_at TEXT", "stale_reason TEXT"),
                  "jobs": ("dedup_key TEXT", "payload TEXT", "attempts INTEGER NOT NULL DEFAULT 0", "max_attempts INTEGER NOT NULL DEFAULT 5",
                           "rerun INTEGER NOT NULL DEFAULT 0", "run_after TEXT", "lease_owner TEXT", "lease_expires TEXT", "heartbeat_at TEXT")}
         for table, cols in added.items():

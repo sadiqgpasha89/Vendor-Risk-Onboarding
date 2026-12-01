@@ -29,7 +29,12 @@ def build_handlers(svc: Services, wf: Workflow) -> dict:
         from .relist import rescreen_tenant
         return rescreen_tenant(svc, wf, job["tenant_id"], job["requested_by"])
 
+    def document(job: dict) -> dict:
+        out = wf.process_document(job["case_id"], job["payload"]["doc_id"], final=job["attempts"] >= job["max_attempts"])
+        wf._continue(job["case_id"])                   # also after a repeat: the earlier attempt may have stopped right after committing
+        return {"doc_id": out["doc_id"], "status": out["status"]}
+
     def sweep(job: dict) -> dict:
         return wf.sweep(job["tenant_id"])
 
-    return {kind: guarded(fn) for kind, fn in (("advance", advance), ("rescreen", rescreen), ("sweep", sweep))}
+    return {kind: guarded(fn) for kind, fn in (("advance", advance), ("document", document), ("rescreen", rescreen), ("sweep", sweep))}

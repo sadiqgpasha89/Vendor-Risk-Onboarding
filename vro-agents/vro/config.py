@@ -119,6 +119,10 @@ class Settings:
         1: _f("BUDGET_USD_T1", 60), 2: _f("BUDGET_USD_T2", 30), 3: _f("BUDGET_USD_T3", 10), 4: _f("BUDGET_USD_T4", 3)})
     review_floor: float = field(default_factory=lambda: _f("SCREEN_REVIEW_FLOOR", 0.80))
     max_upload_bytes: int = field(default_factory=lambda: int(_f("MAX_UPLOAD_BYTES", 25_000_000)))
+    # External malware scanner command (exit 0 clean, 1 infected), e.g. "clamdscan --no-summary --fdpass", or "none". Production must set one.
+    malware_scanner: str = field(default_factory=lambda: os.environ.get("VRO_MALWARE_SCANNER", ""))
+    doc_retention_days: int = field(default_factory=lambda: int(_f("VRO_DOC_RETENTION_DAYS", 2555)))  # after a case is rejected or closed
+    job_document_concurrency: int = field(default_factory=lambda: int(_f("JOB_DOCUMENT_CONCURRENCY", 2)))   # parser jobs per worker process
     max_pages: int = field(default_factory=lambda: int(_f("MAX_PAGES", 500)))
     # per-source identity for list updates: WEBHOOK_SECRET_SANCTIONS_<SOURCE_ID>, e.g. WEBHOOK_SECRET_SANCTIONS_OFAC_SDN
     sanctions_source_secrets: dict = field(default_factory=lambda: {

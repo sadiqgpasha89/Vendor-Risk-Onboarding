@@ -5,7 +5,7 @@ from __future__ import annotations
 
 # tables with a tenant_id column, isolated by a policy on it
 TENANT_TABLES = ("tenant", "vendor", "ownership_edge", "cases", "documents", "doc_chunks", "claims", "screening_results", "assessments", "findings",
-                 "questions", "approvals", "gate_tasks", "agent_runs", "drafts", "feedback", "policy_activations", "idempotency", "jobs")
+                 "questions", "approvals", "gate_tasks", "agent_runs", "drafts", "feedback", "policy_activations", "idempotency", "jobs", "document_blobs", "evidence_waivers")
 # tables without tenant_id, isolated through their parent
 CHILD_TABLES = {"claim_evidence": "claims", "claim_versions": "claims", "tool_calls": "agent_runs"}
 # deployment-wide tables that hold no tenant data
