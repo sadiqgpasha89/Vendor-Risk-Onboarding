@@ -23,6 +23,7 @@ CLI and API also run all 14 synthetic scenarios (`make demo`).
 | Area | State |
 |---|---|
 | Real language model (Ollama, Google, OpenAI-compatible, Anthropic) | Only a scripted fake. No real scores, cost or latency. The `llm-release` workflow has never run (LLM_RELEASES.md) |
+| Real embedding providers (Ollama, Google, OpenAI) | No automated test, never run. Tests use the built-in hashing embedder |
 | Real vendor documents | None used. Complex layouts and tables untested |
 | Official sanctions / PEP files | OFAC SDN, UN and EU parsers tested on small made-up fixtures only. No India or UK adapter |
 | Policy | Thresholds illustrative; provenance records empty; no sign-off; no independently reviewed benchmark (POLICY_GOVERNANCE.md) |

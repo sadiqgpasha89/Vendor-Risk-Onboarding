@@ -5,7 +5,7 @@ tokens and never stores passwords. Validation: signature against the issuer's JW
 HS* key-confusion are impossible), iss, aud, exp, nbf, sub required, 60 s leeway. Roles come from a configurable claim, are mapped to
 internal roles, and a user holding several may choose the active one with `X-VRO-Role` (it must be one of their token's roles).
 
-NOT RUN against a real IdP in the authoring environment; unit tests use locally generated RSA keys and an injected JWKS fetcher.
+NEVER RUN against a real IdP; unit tests use locally generated RSA keys and an injected JWKS fetcher (tests/test_hardening.py).
 """
 from __future__ import annotations
 

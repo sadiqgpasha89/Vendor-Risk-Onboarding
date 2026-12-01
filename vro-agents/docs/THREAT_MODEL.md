@@ -46,4 +46,4 @@ Vendor evidence (SOC 2 reports, financials: confidential); the audit chain (inte
 6. **Poisoned LLM reply invents a SOC 2 opinion** → quote not found ⇒ claim dropped.
 
 ## Residual risks / not done
-No WAF, no DLP, no mTLS between pods (use a mesh), no external audit-head anchoring, no HSM-backed signing, OCR not isolated beyond rlimits (use gVisor/Firecracker for stronger isolation), Postgres/RLS/Redis/OIDC against a real IdP untested here.
+No WAF, no DLP, no mTLS between pods (use a mesh), no external audit-head anchoring, no HSM-backed signing, OCR not isolated beyond rlimits (use gVisor/Firecracker for stronger isolation), OIDC never tested against a real IdP. PostgreSQL row-level security is tested in CI; Redis has only one live test (shared rate limit). See [BUILD_LOG.md](BUILD_LOG.md).

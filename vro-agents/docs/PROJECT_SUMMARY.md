@@ -1,4 +1,7 @@
-# Build log and honest deviations
+# Project summary of the early builds (historical)
+
+> **Out of date.** This is a record of the first two builds. Test counts, "not exercised" lists and caveats below describe that time, not the
+> current code. For what is and is not verified now, see [BUILD_LOG.md](BUILD_LOG.md).
 
 Built from `plan.md` (§14 task graph). Vertical slice first: intake -> screening -> tiering -> due diligence -> assessment -> independent verification -> human gates -> monitoring.
 
@@ -8,7 +11,7 @@ Built from `plan.md` (§14 task graph). Vertical slice first: intake -> screenin
 - API (Starlette) + vanilla-JS UI + CLI; 14 synthetic scenarios end to end (`make demo`).
 - Browser smoke test with Playwright/Chromium: no console errors.
 
-## What was NOT exercised
+## What was NOT exercised at the first build
 Docker/Dockerfile, docker-compose, GitHub Actions, Postgres, pgvector, Temporal, MCP servers, Next.js, Helm/Terraform, real LLM provider, PDF/OCR parsing, OIDC, rate limiting, load/perf testing.
 
 ## Deviations from plan

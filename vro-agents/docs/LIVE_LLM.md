@@ -2,7 +2,7 @@
 
 > Release gate, budgets and production enforcement: [LLM_RELEASES.md](LLM_RELEASES.md). No real provider has been evaluated.
 
-Not run by the authors (no model access). Copy `.env.example` to `.env`.
+Never run against a real model; CI runs only the scripted dry run (`make evals-live-dry`). Copy `.env.example` to `.env`.
 
 Ollama: `LLM_PROVIDER=ollama`, `LLM_MODEL=qwen2.5:14b` (any pulled model), optional `OLLAMA_BASE_URL`.
 Google: `LLM_PROVIDER=google`, `GOOGLE_API_KEY=...`, `LLM_MODEL=gemini-2.5-flash` (check current id).
