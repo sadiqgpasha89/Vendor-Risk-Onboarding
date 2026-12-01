@@ -1,0 +1,3 @@
+# Reviewed exceptions to the dependency audit. CI fails on every known vulnerability not listed here.
+# One per line:  <vulnerability id>  <expiry YYYY-MM-DD>  <owner>  <reason>
+# An expired line fails the build. Keep expiry at most 90 days out. Changes need review.

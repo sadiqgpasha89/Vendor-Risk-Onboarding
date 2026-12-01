@@ -1,0 +1,148 @@
+# Every job must pass. Require the single check "ci-ok" in branch protection.
+# No step may swallow failures. Reviewed exceptions live in vro-agents/security/ (dependencies) and .grype.yaml (image).
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: vro-agents}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - run: pip install ".[dev]"
+      - run: ruff check .
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {python: ["3.11", "3.12"]}
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: {POSTGRES_USER: vro, POSTGRES_PASSWORD: vro, POSTGRES_DB: vro_test}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U vro -d vro_test" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-retries 20
+    env:
+      VRO_TEST_DATABASE_URL: postgresql://vro:vro@localhost:5432/vro_test
+      VRO_TEST_REDIS_URL: redis://localhost:6379/0
+    defaults: {run: {working-directory: vro-agents}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "${{ matrix.python }}"}
+      - name: System packages for OCR
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng poppler-utils fonts-dejavu-core
+      - name: Clean install from the project metadata
+        run: make -C .. install
+      - name: Synthetic data
+        run: make synth PY="$PWD/../.venv/bin/python"
+      - name: Contracts match the committed schemas
+        run: ../.venv/bin/python -m tools.export_contracts --check
+      - name: Unit and integration tests (PostgreSQL and Redis required, no skips)
+        run: make test PY="$PWD/../.venv/bin/python" TEST_ARGS=--require-services
+      - name: Evaluation gates
+        run: make evals evals-live-dry PY="$PWD/../.venv/bin/python"
+      - name: Smoke test of the container entrypoint
+        run: make smoke PY="$PWD/../.venv/bin/python"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: reports-py${{ matrix.python }}
+          path: |
+            vro-agents/evals/test_report.json
+            vro-agents/evals/last_report.json
+            vro-agents/evals/live_report.json
+          if-no-files-found: warn
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: vro-agents}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - name: Audit exactly what the application installs
+        run: |
+          python -m venv /tmp/app && /tmp/app/bin/pip install --upgrade pip && /tmp/app/bin/pip install ".[prod]"
+          /tmp/app/bin/pip freeze --exclude vro-agents > /tmp/app-requirements.txt
+          python -m venv /tmp/tool && /tmp/tool/bin/pip install pip-audit==2.10.1
+          /tmp/tool/bin/python -m tools.audit /tmp/app-requirements.txt
+
+  gate-selftest:            # proves the lint and audit gates really fail on bad input
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: vro-agents}}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - run: pip install ruff==0.17.6 pip-audit==2.10.1
+      - name: Ruff must reject a bad file
+        run: |
+          printf 'import os\nprint(undefined_name)\n' > selftest_bad.py
+          if ruff check selftest_bad.py; then echo "ruff gate is broken"; exit 1; fi
+      - name: The audit must reject a vulnerable dependency
+        run: |
+          echo "requests==2.19.1" > /tmp/vulnerable.txt
+          rc=0; python -m tools.audit /tmp/vulnerable.txt || rc=$?
+          if [ "$rc" != 1 ]; then echo "audit gate is broken (exit $rc)"; exit 1; fi
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with: {fetch-depth: 0}
+      - name: Scan the full history
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --verbose
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Build (same context as `make build`)
+        run: docker build -t vro-agents:local -f vro-agents/Dockerfile vro-agents
+      - name: Scan the image
+        uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+        with: {image: "vro-agents:local", fail-build: true, severity-cutoff: high, only-fixed: true, output-format: table}
+
+  compose-smoke:            # the documented `make up` stack builds, becomes healthy and serves a case end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - run: make up
+      - run: make smoke-up
+      - if: failure()
+        run: docker compose ps -a && docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v
+
+  ci-ok:
+    if: always()
+    needs: [lint, test, dependency-audit, gate-selftest, secret-scan, container, compose-smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All jobs succeeded
+        env: {RESULTS: "${{ join(needs.*.result, ' ') }}"}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

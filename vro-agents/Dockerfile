@@ -1,7 +1,8 @@
-# NOT BUILT OR RUN by the authors (no Docker daemon). Build and scan in your CI (trivy).
+# Built, smoke-tested and vulnerability-scanned by .github/workflows/ci.yml. Build: docker build -f vro-agents/Dockerfile vro-agents
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng poppler-utils fonts-dejavu-core \
+# `upgrade` picks up Debian security fixes released after the base image; CI scans the result.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng poppler-utils fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 app
 WORKDIR /app
 COPY pyproject.toml ./

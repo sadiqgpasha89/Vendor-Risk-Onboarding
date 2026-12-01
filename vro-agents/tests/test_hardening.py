@@ -66,11 +66,14 @@ class Oidc(unittest.TestCase):
             v.verify(none_tok)
         pub_pem = KEY.public_key().public_bytes(encoding=__import__("cryptography").hazmat.primitives.serialization.Encoding.PEM,
                                                 format=__import__("cryptography").hazmat.primitives.serialization.PublicFormat.SubjectPublicKeyInfo)
-        hs = jwt.encode({"iss": ISS, "aud": AUD, "sub": "x", "exp": int(time.time()) + 60, "tenant_id": "t", "roles": ["admin"]}, pub_pem, algorithm="HS256", headers={"kid": "k1"}) \
+        jwt.encode({"iss": ISS, "aud": AUD, "sub": "x", "exp": int(time.time()) + 60, "tenant_id": "t", "roles": ["admin"]}, pub_pem, algorithm="HS256", headers={"kid": "k1"}) \
             if False else None
         # PyJWT refuses to HS256-sign with a PEM key (that is the classic confusion attack); forge the token by hand instead
-        import base64, hashlib, hmac
-        b = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=")
+        import base64
+        import hashlib
+        import hmac
+        def b(d):
+            return base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=")
         signing = b({"alg": "HS256", "kid": "k1", "typ": "JWT"}) + b"." + b({"iss": ISS, "aud": AUD, "sub": "x", "exp": int(time.time()) + 60, "tenant_id": "t", "roles": ["admin"]})
         forged = (signing + b"." + base64.urlsafe_b64encode(hmac.new(pub_pem, signing, hashlib.sha256).digest()).rstrip(b"=")).decode()
         with self.assertRaises(AuthError):

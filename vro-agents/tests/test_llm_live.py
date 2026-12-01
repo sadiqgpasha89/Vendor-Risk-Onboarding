@@ -42,7 +42,7 @@ class LiveEndToEnd(unittest.TestCase):
 
     def test_hallucinated_quotes_never_become_claims(self):
         svc, wf, _ = live_svc(mode="hallucinate")
-        r = drive(svc, wf, "contract_gaps")
+        drive(svc, wf, "contract_gaps")
         bad = svc.store.query("SELECT quote FROM claim_evidence WHERE quote LIKE '%unlimited audit rights%' OR quote LIKE '%every control operated effectively%'")
         self.assertEqual(bad, [])
 
@@ -61,13 +61,13 @@ class LiveEndToEnd(unittest.TestCase):
     def test_model_can_downgrade_and_fails_closed(self):
         for mode in ("reject_all", "omit", "garbage_verdict"):
             svc, wf, _ = live_svc(verifier=mode)
-            r = drive(svc, wf, "clean_t2", finish=False)
+            drive(svc, wf, "clean_t2", finish=False)
             n_trusted_doc = svc.store.query("SELECT COUNT(*) n FROM claims c JOIN claim_evidence e ON e.claim_id=c.claim_id WHERE c.status='TRUSTED' AND e.source_type='document'")[0]["n"]
             self.assertEqual(n_trusted_doc, 0, mode)
 
     def test_narrative_with_invented_numbers_is_replaced(self):
         svc, wf, _ = live_svc(narrative="Residual risk is 99.5 which is fine.")
-        r = drive(svc, wf, "clean_t2", finish=False)
+        drive(svc, wf, "clean_t2", finish=False)
         a = svc.store.query("SELECT narrative FROM assessments")
         self.assertTrue(a and "99.5" not in a[-1]["narrative"])
         self.assertGreaterEqual(svc.gateway.providers[0].stats["degraded"], 1)

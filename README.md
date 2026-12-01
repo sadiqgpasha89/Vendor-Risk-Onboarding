@@ -37,6 +37,12 @@ PDF OCR needs the system packages `tesseract-ocr` and `poppler-utils`.
 Open `/`, pick a role, load a synthetic scenario and drive the case through the gates. Development tokens look like
 `Authorization: Bearer dev.<user>.<role>[.<tenant>]` and are refused outside local development.
 
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: lint, tests on Python 3.11 and 3.12 with
+live PostgreSQL and Redis (any skipped test fails the run), evaluation gates, contract check, dependency audit, secret scan, image build and
+scan, and the Compose smoke test. `make ci` runs the local part. Require the `ci-ok` check in branch protection.
+
 ## Workflow
 
 `NEW → INTAKE_REVIEW (G0) → SCREENING (G1) → TIERING (G2) → DUE_DILIGENCE → ASSESSMENT → VERIFICATION → HUMAN_REVIEW (G3) → CONTRACTING →

@@ -109,7 +109,8 @@ def _page_text(page) -> tuple[str, str, int]:
         if r.get("fill") and not _is_white(r.get("non_stroking_color")):
             boxes.append((r["x0"], r["top"], r["x1"], r["bottom"]))
     imgs = [(i["x0"], i["top"], i["x1"], i["bottom"]) for i in page.images]
-    covered = lambda cx, cy, bs: any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in bs)
+    def covered(cx, cy, bs) -> bool:
+        return any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in bs)
 
     def hidden(ch) -> bool:
         if ch.get("text", " ").isspace():

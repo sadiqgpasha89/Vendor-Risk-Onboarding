@@ -188,7 +188,6 @@ def injection_suite(pack: str, quick: bool) -> dict:
 # ------------------------------------------------------------------------------------------- verifier
 def verifier_suite(runs: dict) -> dict:
     total = correct = false_trust = 0
-    rng = random.Random(5)
     for k, (svc, r) in runs.items():
         if VERIFIER_TRIAL_LIMIT is not None and total >= VERIFIER_TRIAL_LIMIT:
             break

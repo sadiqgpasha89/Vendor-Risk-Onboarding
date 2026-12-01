@@ -1,9 +1,7 @@
-import base64
 import unittest
 
 from vro import docproc
 from vro.screening import SanctionsList, effective_ownership, normalise, resolve_entity, screen_case
-from tests.helpers import Base
 
 ENT = [{"entity_id": "S1", "name": "Volkorn Maritime Holdings", "aliases": ["Volkorn Marine Group"], "type": "entity", "country": "RU"},
        {"entity_id": "S2", "name": "Dmitri Valkenrov", "aliases": [], "type": "person", "country": "RU"},

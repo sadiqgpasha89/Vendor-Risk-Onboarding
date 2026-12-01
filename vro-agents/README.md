@@ -33,5 +33,5 @@ Port to Postgres/pgvector, Temporal, MCP; add OIDC, rate limiting, PDF/OCR inges
 
 
 ## Second pass: live LLM, Postgres, PDF/OCR, production hardening
-Start with `docs/LIVE_LLM.md` (Ollama or Google key via `.env`, then `python -m evals.live`), `docs/POSTGRES.md`, `docs/SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/RUNBOOK.md`, `docs/ARCHITECTURE.md`. Infra: `Dockerfile`, the root `docker-compose.yml`, `infra/k8s` (unapplied example). HTTP routes: `docs/API.md`.
+Start with `docs/LIVE_LLM.md` (Ollama or Google key via `.env`, then `python -m evals.live`), `docs/POSTGRES.md`, `docs/SECURITY.md`, `docs/THREAT_MODEL.md`, `docs/RUNBOOK.md`, `docs/ARCHITECTURE.md`. CI: `.github/workflows/ci.yml` at the repository root. Infra: `Dockerfile`, the root `docker-compose.yml`, `infra/k8s` (unapplied example). HTTP routes: `docs/API.md`.
 PDF ingestion needs `pip install -e ".[dev]"` (or `[prod]`) plus system `tesseract-ocr` and `poppler-utils` for OCR. See `docs/BUILD_LOG.md` for exactly what was and was not verified.

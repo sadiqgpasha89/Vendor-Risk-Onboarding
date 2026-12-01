@@ -14,7 +14,7 @@ Tasks:
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date
 
 from .docproc import ANY_DATE, MONTHS, _to_date
 from .quotes import locate_quote, norm
@@ -209,7 +209,6 @@ CLAUSES = {   # clause_key -> regex that evidences the clause is PRESENT in a co
 
 def extract_contract(pages):
     F, L = [], {"clauses": []}
-    full = "\n".join(pages)
     for key, rx in CLAUSES.items():
         h = _hit(pages, rx)
         L["clauses"].append({"clause": key, "present": bool(h), "page": h[0] if h else 1,
@@ -361,7 +360,6 @@ def verifier_verify(req) -> dict:
     out = []
     for it in req.context["items"]:
         verdict, defect, minimal = "UNSUPPORTED", "no supporting passage found", None
-        stance_contra = False
         for ev in it["evidence"]:
             loc = ev.get("locator") or ""
             if loc.startswith("absence:"):

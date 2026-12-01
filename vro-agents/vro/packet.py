@@ -13,7 +13,6 @@ SEV_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 def build(svc: Services, case_id: str) -> dict:
     case = svc.case(case_id)
     st = svc.store
-    vendor = st.get("vendor", "vendor_id", case["vendor_id"]) or {}
     a = st.one("SELECT * FROM assessments WHERE case_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (case_id,))
     claims = {c["claim_id"]: c for c in svc.ledger.get_claims(case["tenant_id"], case["vendor_id"], include_stale=True, with_evidence=True)}
     for c in st.query("SELECT * FROM claims WHERE vendor_id=? AND status IN ('REFUTED','SUPERSEDED')", (case["vendor_id"],)):
