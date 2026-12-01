@@ -52,7 +52,14 @@ CREATE TABLE IF NOT EXISTS claim_versions(claim_id TEXT, version INTEGER, statem
 CREATE TABLE IF NOT EXISTS screening_results(screening_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, subject_name TEXT,
   subject_role TEXT, list_name TEXT, list_version TEXT, match_entity_id TEXT, match_name TEXT, score REAL, features TEXT,
   auto_disposition TEXT, recommendation TEXT, explanation TEXT, human_disposition TEXT, dispositioned_by TEXT, rationale TEXT,
-  created_at TEXT);
+  created_at TEXT, superseded_at TEXT, stale_reason TEXT);
+CREATE TABLE IF NOT EXISTS sanctions_versions(version_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, list_name TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN('STAGED','ACTIVE','SUPERSEDED','HELD','REJECTED','FAILED')), kind TEXT, jurisdiction TEXT,
+  licence_basis TEXT, synthetic INTEGER NOT NULL, dataset_version TEXT, published_at TEXT, effective_at TEXT, retrieved_at TEXT,
+  checksum TEXT, entity_checksum TEXT, signed_by TEXT, entity_count INTEGER, entities TEXT, parser_result TEXT, created_by TEXT,
+  created_at TEXT, activated_at TEXT, activated_by TEXT, resolved_by TEXT, resolution TEXT, seq INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sanctions_active ON sanctions_versions(source_id) WHERE status = 'ACTIVE';
+CREATE INDEX IF NOT EXISTS ix_sanctions_source ON sanctions_versions(source_id, seq);
 CREATE TABLE IF NOT EXISTS assessments(assessment_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, scoring_version TEXT,
   inherent TEXT, control_effectiveness TEXT, residual TEXT, tier INTEGER, overrides TEXT, narrative TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS findings(finding_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, domain TEXT, severity TEXT,
@@ -83,7 +90,6 @@ CREATE TABLE IF NOT EXISTS feedback(feedback_id TEXT PRIMARY KEY, tenant_id TEXT
   note TEXT, user TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS policy_activations(activation_id TEXT PRIMARY KEY, tenant_id TEXT, pack TEXT, status TEXT,
   requested_by TEXT, approved_by TEXT, eval_passed INTEGER, created_at TEXT, decided_at TEXT);
-CREATE TABLE IF NOT EXISTS list_versions(list_name TEXT PRIMARY KEY, version TEXT, loaded_at TEXT, entity_count INTEGER);
 CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY, tenant_id TEXT, case_id TEXT, kind TEXT, status TEXT, requested_by TEXT,
   result TEXT, error TEXT, created_at TEXT, started_at TEXT, finished_at TEXT);
 CREATE INDEX IF NOT EXISTS ix_jobs_case ON jobs(case_id, status);
@@ -91,7 +97,7 @@ CREATE INDEX IF NOT EXISTS ix_jobs_case ON jobs(case_id, status);
 
 JSON_COLS = {"trade_names", "intake", "jurisdictions", "context", "injection_flags", "object", "features",
              "inherent", "control_effectiveness", "residual", "overrides", "claim_ids", "regulation_refs",
-             "options", "payload", "output", "result", "parse_meta", "args_redacted", "conditions", "meta", "response", "role_required", "stale_changes"}
+             "options", "payload", "output", "result", "parse_meta", "args_redacted", "conditions", "meta", "response", "role_required", "stale_changes", "entities", "parser_result"}
 
 
 def _enc(k: str, v: Any):
@@ -151,10 +157,11 @@ class Store:
 
     def _add_missing_columns(self) -> None:
         """Forward-only column additions for databases created by an older build (CREATE TABLE IF NOT EXISTS never alters a table)."""
-        have = {r["name"] for r in self.db.execute("PRAGMA table_info(documents)").fetchall()}
-        for col in ("ocr_quality", "parse_meta"):
-            if col not in have:
-                self.db.execute(f"ALTER TABLE documents ADD COLUMN {col} TEXT")
+        for table, cols in (("documents", ("ocr_quality", "parse_meta")), ("screening_results", ("superseded_at", "stale_reason"))):
+            have = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})").fetchall()}
+            for col in cols:
+                if col not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
 
     # ---- generic helpers -------------------------------------------------
     @contextmanager
@@ -240,6 +247,9 @@ class Store:
             self.db.execute("INSERT INTO flags(name,value,updated_by,updated_at) VALUES(?,?,?,?) "
                             "ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at",
                             (name, value, by, iso(now())))
+
+    def tenant_ids(self) -> list[str]:
+        return [r["tenant_id"] for r in self.query("SELECT tenant_id FROM tenant ORDER BY tenant_id")]
 
     def ensure_tenant(self, tenant_id: str, name: str, pack: str = "default") -> None:
         if not self.get("tenant", "tenant_id", tenant_id):

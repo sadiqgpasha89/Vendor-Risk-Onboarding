@@ -5,6 +5,7 @@ Dev auth: `Authorization: Bearer dev.<user>.<role>[.<tenant>]` (VRO_DEV_AUTH=1).
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -16,7 +17,7 @@ from collections import Counter
 from pathlib import Path
 
 import anyio
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -26,14 +27,15 @@ from starlette.staticfiles import StaticFiles
 
 from . import packet as packet_mod
 from .agents.services import Services
-from .config import ROOT, Settings
+from .config import ROOT, Settings, is_production
 from .llm_gateway import BudgetExceeded, GatewayError, KillSwitchActive
 from .jobs import JobRunner
 from .models import GateDecision
 from .obs import Histogram, init_tracing, log, setup_logging, span
 from .security import AuthError, OidcVerifier, RateLimiter, make_limiter, production_problems
 from .policy import PolicyError
-from .screening import SanctionsList
+from .relist import apply_list_change
+from .sanctions import ListRejected, ScreeningBlocked
 from .util import iso, new_id, now
 from .workflow import Actor, NotFound, Workflow
 
@@ -48,6 +50,17 @@ class ApiError(Exception):
 
 def jerr(status: int, code: str, message: str, trace: str = "", headers: dict | None = None) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message, "trace_id": trace}}, status_code=status, headers=headers)
+
+
+class ListUpdate(BaseModel):
+    """Body of the sanctions-list-updated webhook."""
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    dataset_version: str = Field(min_length=1, max_length=200)
+    published_at: str | None = None                            # used when the file itself states no publication date
+    effective_at: str | None = None
+    checksum: str = Field(pattern=r"^[0-9a-fA-F]{64}$")        # sha256 of the decoded content
+    content_base64: str
 
 
 LATENCY = Histogram()
@@ -205,7 +218,8 @@ def build_app(svc: Services | None = None) -> Starlette:
                                        "hold_reason", "conditional_expires", "created_at", "updated_at", "jurisdictions", "intake", "context")},
             "tasks": tasks, "assessment": a, "documents": docs,
             "missing_docs": wf.missing_docs(c) if c["state"] not in ("NEW",) else [],
-            "plan": plan, "screening": q("SELECT * FROM screening_results WHERE case_id=? ORDER BY score DESC", (case_id,)),
+            "plan": plan, "screening": q("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NULL ORDER BY score DESC", (case_id,)),
+            "screening_history": q("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NOT NULL ORDER BY superseded_at DESC", (case_id,)),
             "findings": q("SELECT * FROM findings WHERE case_id=? AND status='OPEN' ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 3 ELSE 4 END", (case_id,)),
             "questions": q("SELECT * FROM questions WHERE case_id=? ORDER BY created_at", (case_id,)),
             "drafts": q("SELECT * FROM drafts WHERE case_id=? ORDER BY created_at", (case_id,)),
@@ -228,7 +242,8 @@ def build_app(svc: Services | None = None) -> Starlette:
             return jerr(503, "E_NOT_READY", "database unavailable")
         verified = st.get("flags", "name", "audit_chain_ok")
         open_breakers = [getattr(p, "name", str(i)) for i, (p, b) in enumerate(zip(svc.gateway.providers, svc.gateway.breakers)) if b.state == "open"]
-        return JSONResponse({"status": "ready", "policy_version": svc.policy.version, "llm_provider": svc.settings.llm_provider,
+        screening_ok = svc.sanctions.health()["ok"]
+        return JSONResponse({"status": "ready", "screening_blocked": not screening_ok, "policy_version": svc.policy.version, "llm_provider": svc.settings.llm_provider,
                              "kill_switch": st.flag("kill_switch") == "1", "llm_circuit_open": open_breakers,
                              "audit_chain_ok": None if not verified else verified["value"] == "1", "audit_verified_at": verified and verified["updated_at"]})
 
@@ -257,6 +272,7 @@ def build_app(svc: Services | None = None) -> Starlette:
               f"vro_llm_latency_seconds_total {g.stats['latency_s']}"]
         for i, b in enumerate(g.breakers):
             L.append(f'vro_llm_circuit_open{{provider="{getattr(g.providers[i], "name", i)}"}} {1 if b.state == "open" else 0}')
+        L.append(f"vro_screening_blocked {int(not svc.sanctions.health()['ok'])}")
         v = st.get("flags", "name", "audit_chain_ok")
         L.append(f"vro_audit_chain_ok {-1 if not v else int(v['value'] == '1')}")
         return PlainTextResponse("\n".join(L) + "\n")
@@ -489,6 +505,27 @@ def build_app(svc: Services | None = None) -> Starlette:
         st.audit(actor.tenant_id, actor.user_id, "human", "POLICY_ACTIVATED", "policy", a["activation_id"], {"pack": a["pack"], "version": svc.policy.version})
         return JSONResponse({"status": "ACTIVE", "policy_version": svc.policy.version})
 
+    def admin_sanctions(request):
+        actor = actor_of(request, svc)
+        need(actor, svc, "admin")
+        return JSONResponse({**svc.sanctions.health(), "history": {sid: svc.sanctions.versions(sid) for sid in sorted(svc.sanctions.sources)}})
+
+    def admin_sanctions_decide(request):
+        actor = actor_of(request, svc)
+        need(actor, svc, "admin")
+        vid, action = request.path_params["vid"], request.path_params["action"]
+        if action not in ("activate", "resolve"):
+            raise ApiError(404, "E_NOT_FOUND", "unknown action")
+        rationale = str(body_json(request).get("rationale", ""))
+        fn = svc.sanctions.activate if action == "activate" else svc.sanctions.resolve_failure
+        try:
+            row = fn(vid, by=actor.user_id, rationale=rationale)
+        except ListRejected as e:
+            raise ApiError(409, "E_LIST", str(e))
+        fan = apply_list_change(svc, actor.user_id)
+        st.set_tenant(actor.tenant_id)
+        return JSONResponse({"version_id": row["version_id"], "status": row["status"], **fan})
+
     def sweep(request):
         actor = actor_of(request, svc)
         need(actor, svc, "admin")
@@ -549,6 +586,17 @@ def build_app(svc: Services | None = None) -> Starlette:
         if not secret:
             raise ApiError(404, "E_SOURCE", "unknown webhook source")
         raw = raw_body(request)
+        update = None
+        if source == "sanctions-list-updated":
+            try:
+                update = ListUpdate.model_validate_json(raw)
+            except ValidationError:
+                pass                                           # reported only after the caller has authenticated
+            own = update and svc.settings.sanctions_source_secrets.get(update.source_id)
+            if own:
+                secret = own
+            elif prod:                                         # a shared secret does not identify which feed is speaking
+                secret = None
         ts, nonce, sig = request.headers.get("x-timestamp", ""), request.headers.get("x-nonce", ""), request.headers.get("x-signature", "")
         try:
             skew = abs(time.time() - float(ts)) if not _frozen() else 0
@@ -556,27 +604,40 @@ def build_app(svc: Services | None = None) -> Starlette:
             raise ApiError(401, "E_SIG", "bad timestamp")
         if skew > 300:
             raise ApiError(401, "E_SIG", "timestamp outside the allowed window")
+        if not secret:
+            raise ApiError(401, "E_SIG", "no per-source secret configured for this list source")
         want = hmac.new(secret.encode(), ts.encode() + b"." + nonce.encode() + b"." + raw, hashlib.sha256).hexdigest()
         if not (sig and hmac.compare_digest(sig, want)):
             METRICS[("webhook", "bad_sig")] += 1
             raise ApiError(401, "E_SIG", "invalid signature")
+        if source == "sanctions-list-updated" and update is None:
+            ListUpdate.model_validate_json(raw)                # authenticated but malformed: report the field errors (422)
         if st.one("SELECT 1 x FROM nonces WHERE source=? AND nonce=?", (source, nonce)):
             raise ApiError(409, "E_REPLAY", "nonce already used")
         st.insert("nonces", {"source": source, "nonce": nonce, "ts": ts})
-        d = json.loads(raw or b"{}")
-        tenant = d.get("tenant_id", "t_demo")
         if source == "sanctions-list-updated":
-            svc.sanctions = SanctionsList(d.get("list_name", "SYNTHETIC_SDN"), d["entities"], d.get("source", "SYNTHETIC"))
-            ch = svc.ledger.run_staleness(tenant, sources={("list", svc.sanctions.name): svc.sanctions.version})
-            flagged = wf.rescreen_active(tenant)
-            st.audit(tenant, f"webhook:{source}", "system", "SANCTIONS_LIST_UPDATED", "list", svc.sanctions.name,
-                     {"version": svc.sanctions.version, "stale": len(ch), "cases_needing_review": flagged})
-            return JSONResponse({"list_version": svc.sanctions.version, "cases_needing_review": flagged})
+            return sanctions_update(update)
         if source == "vendor-portal":
+            d = json.loads(raw or b"{}")
+            tenant = d.get("tenant_id", "t_demo")
+            st.set_tenant(tenant)
             data = base64.b64decode(d["content_base64"])
             r = wf.upload_document(Actor("vendor-portal", "analyst", tenant), d["case_id"], Path(d["filename"]).name, data)
             return JSONResponse(r)
         raise ApiError(404, "E_SOURCE", "unhandled source")
+
+    def sanctions_update(u: ListUpdate) -> Response:
+        by = f"webhook:sanctions:{u.source_id}"
+        try:
+            content = base64.b64decode(u.content_base64, validate=True)
+        except ValueError:
+            raise ApiError(400, "E_B64", "content_base64 must be valid base64")
+        try:
+            result = svc.sanctions.import_list(u.source_id, content, dataset_version=u.dataset_version, published_at=u.published_at,
+                                               effective_at=u.effective_at, checksum=u.checksum, signed_by=u.source_id, by=by)
+        except ListRejected as e:
+            return JSONResponse({"error": {"code": "E_LIST_REJECTED", "message": str(e)}, "version_id": e.version_id}, status_code=422)
+        return JSONResponse({**result, **apply_list_change(svc, by)})   # also on an unchanged refresh: it may unblock cases
 
     routes = [
         Route("/healthz", healthz), Route("/readyz", offload(readyz)), Route("/metrics", offload(metrics)),
@@ -591,6 +652,8 @@ def build_app(svc: Services | None = None) -> Starlette:
         Route("/v1/cases/{cid}/actions/{action}", offload(simple_action), methods=["POST"]),
         Route("/v1/cases/{cid}/packet", offload(packet_get)), Route("/v1/cases/{cid}/audit", offload(audit_case)),
         Route("/v1/audit/export", offload(audit_export)), Route("/v1/vendors/{vid}/timeline", offload(vendor_timeline)), Route("/v1/kpis", offload(kpis)),
+        Route("/v1/admin/sanctions", offload(admin_sanctions)),
+        Route("/v1/admin/sanctions/{vid}/{action}", offload(admin_sanctions_decide), methods=["POST"]),
         Route("/v1/admin/status", offload(admin_status)), Route("/v1/admin/kill-switch", offload(admin_kill), methods=["POST"]),
         Route("/v1/admin/policy/requests", offload(policy_request), methods=["POST"]),
         Route("/v1/admin/policy/requests/{aid}/eval", offload(policy_eval), methods=["POST"]),
@@ -603,7 +666,7 @@ def build_app(svc: Services | None = None) -> Starlette:
         routes.append(Mount("/", StaticFiles(directory=str(ui_dir), html=True), name="ui"))
 
     allowed_hosts = {h.strip().lower() for h in svc.settings.allowed_hosts.split(",") if h.strip()}
-    prod = svc.settings.app_env in ("prod", "production", "staging")
+    prod = is_production(svc.settings.app_env)
 
     class Middleware(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
@@ -651,6 +714,8 @@ def build_app(svc: Services | None = None) -> Starlette:
         if isinstance(e, ValidationError):
             return JSONResponse({"error": {"code": "E_VALIDATION", "message": "invalid request", "trace_id": trace,
                                            "details": [{"loc": list(x["loc"]), "msg": x["msg"]} for x in e.errors()]}}, status_code=422)
+        if isinstance(e, ScreeningBlocked):
+            return jerr(409, "E_SCREENING_BLOCKED", str(e), trace)
         if isinstance(e, KillSwitchActive):
             return jerr(503, "E_KILL_SWITCH", str(e), trace)
         if isinstance(e, BudgetExceeded):
@@ -659,7 +724,12 @@ def build_app(svc: Services | None = None) -> Starlette:
             return jerr(502, "E_LLM", "model gateway error", trace)
         return jerr(500, "E_INTERNAL", "internal error", trace)      # details stay in server logs, never in the response
 
-    app = Starlette(routes=routes)
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):                              # the thread limiter exists only inside the running event loop
+        anyio.to_thread.current_default_thread_limiter().total_tokens = svc.settings.api_threads
+        yield
+
+    app = Starlette(routes=routes, lifespan=lifespan)
     app.add_middleware(Middleware)
     app.state.svc = svc
     app.state.ctx = C
@@ -678,5 +748,10 @@ def create_app() -> Starlette:
     if problems:                                   # refuse to start insecurely rather than warn and serve
         raise RuntimeError("refusing to start; fix configuration:\n  - " + "\n  - ".join(problems))
     init_tracing(os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", ""))
-    anyio.to_thread.current_default_thread_limiter().total_tokens = settings.api_threads
-    return build_app(Services(settings))
+    svc = Services(settings)
+    if is_production(settings.app_env):                # fail closed: a production API never serves without a valid, current list
+        health = svc.sanctions.health()
+        if not health["ok"]:
+            raise RuntimeError("refusing to start; sanctions screening is not ready (load lists with `python -m vro.cli sanctions import`):\n  - "
+                               + "\n  - ".join(health["reasons"]))
+    return build_app(svc)

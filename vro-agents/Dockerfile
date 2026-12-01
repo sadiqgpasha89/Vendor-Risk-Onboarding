@@ -16,7 +16,9 @@ COPY tools ./tools
 COPY evals ./evals
 COPY contracts ./contracts
 COPY migrations ./migrations
-RUN python -m tools.synth.generate && chown -R app:app /app
+# Synthetic demo data (fictional vendors and sanctions list) is left out unless explicitly requested; production images must not contain it.
+ARG VRO_DEMO_DATA=0
+RUN if [ "$VRO_DEMO_DATA" = "1" ]; then python -m tools.synth.generate; fi && chown -R app:app /app
 USER app
 ENV APP_ENV=prod VRO_DEV_AUTH=0
 EXPOSE 8000

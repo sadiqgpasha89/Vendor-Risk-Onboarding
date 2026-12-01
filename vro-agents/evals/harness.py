@@ -47,7 +47,7 @@ def drive(svc: Services, wf: Workflow, key: str, *, finish: bool = True, intake_
         if st == "INTAKE_REVIEW" and wf._task(cid, "G0"):
             wf.decide_gate(ANALYST, cid, "G0", GateDecision(decision="REJECT", rationale="different legal entity"))
         elif st == "HUMAN_SCREEN_REVIEW":
-            for r in svc.store.query("SELECT * FROM screening_results WHERE case_id=? AND auto_disposition='POTENTIAL_MATCH' AND human_disposition IS NULL", (cid,)):
+            for r in svc.store.query("SELECT * FROM screening_results WHERE case_id=? AND superseded_at IS NULL AND auto_disposition='POTENTIAL_MATCH' AND human_disposition IS NULL", (cid,)):
                 dec = "CONFIRM_MATCH" if expected.get("aml") == "confirm" else "CLEAR"
                 wf.decide_screening(AML, cid, r["screening_id"], dec, "simulated AML disposition per scenario ground truth")
         elif st == "TIERING":

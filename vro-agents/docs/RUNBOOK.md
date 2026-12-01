@@ -25,7 +25,9 @@ Alerts: `/readyz` failing > 2 min; 5xx > 2 %; circuit breaker open > 5 min; `vro
 
 **DB failover / restore** — Postgres: promote replica, update `VRO_DATABASE_URL`, `/readyz` must pass, then run audit verify. PITR restore: restore to new instance, verify chain, switch over.
 
-**Sanctions list update failure** — Screening continues against the previous list; stale list age is shown in status. Do not approve cases with list older than policy allows (pack rule).
+**Sanctions screening blocked** (`vro_screening_blocked 1`): see [SANCTIONS.md](SANCTIONS.md#when-screening-is-blocked).
+
+**Sanctions list update failure** — Screening and approval are blocked until an administrator imports a good file or resolves the failed attempt (SANCTIONS.md).
 
 **OIDC/JWKS outage** — Cached keys are used (stale-cache fallback); new key IDs fail closed (401). Fix IdP reachability; do not enable dev auth.
 

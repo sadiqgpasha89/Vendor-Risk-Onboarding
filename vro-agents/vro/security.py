@@ -182,6 +182,10 @@ def production_problems(s) -> list[str]:
         p.append("webhook secrets are still the defaults (WEBHOOK_SECRET_*)")
     if not s.database_url and s.db_path == ":memory:":
         p.append("database is in-memory: data would be lost on restart")
+    if s.sanctions_profile == "demo":
+        p.append("VRO_SANCTIONS_PROFILE=demo allows synthetic sanctions data: unset it")
+    if any(v.startswith(("dev-secret", "change-me")) for v in s.sanctions_source_secrets.values()):
+        p.append("a per-source sanctions webhook secret is still a placeholder")
     if s.llm_provider == "rules" and s.app_env in ("prod", "production"):
         p.append("LLM_PROVIDER=rules is a keyword baseline, not a model: acceptable only as a deliberate degraded mode")
     return p

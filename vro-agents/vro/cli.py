@@ -10,7 +10,32 @@ from .agents.services import Services
 from .config import Settings
 from .models import GateDecision
 from .policy import PolicyError
+from .relist import apply_list_change
+from .sanctions import ListRejected
 from .workflow import Actor, Workflow
+
+
+def sanctions_command(svc: Services, a) -> int:
+    """Operator access to list versions. Works without the API, so a production deployment can load lists before it first starts."""
+    reg = svc.sanctions
+    try:
+        if a.san_cmd == "status":
+            h = reg.health()
+            print(json.dumps(h, indent=1, default=str))
+            return 0 if h["ok"] else 2
+        if a.san_cmd == "import":
+            r = reg.import_list(a.source_id, Path(a.path).read_bytes(), dataset_version=a.dataset_version, published_at=a.published_at,
+                                checksum=a.checksum, by=a.user)
+        else:
+            fn = reg.activate if a.san_cmd == "activate" else reg.resolve_failure
+            row = fn(a.version_id, by=a.user, rationale=a.why)
+            r = {"version_id": row["version_id"], "status": row["status"]}
+    except ListRejected as e:
+        print(f"refused: {e}" + (f" (version {e.version_id})" if e.version_id else ""), file=sys.stderr)
+        return 3
+    fan = apply_list_change(svc, a.user)
+    print(json.dumps({**r, **fan}))
+    return 2 if fan["failed_tenants"] else 0
 
 
 def main(argv=None) -> int:
@@ -26,6 +51,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("packet"); s.add_argument("case_id"); s.add_argument("--out", default="-")
     sub.add_parser("verify-audit")
     sub.add_parser("sweep")
+    san = sub.add_parser("sanctions", help="sanctions list versions").add_subparsers(dest="san_cmd", required=True)
+    san.add_parser("status")
+    s = san.add_parser("import", help="validate and activate a list file, then re-screen"); s.add_argument("source_id"); s.add_argument("path")
+    s.add_argument("--dataset-version", required=True); s.add_argument("--published-at"); s.add_argument("--checksum"); s.add_argument("--user", required=True)
+    for name, text in (("activate", "roll back to, or accept, a stored version"), ("resolve", "keep the active list despite a failed refresh")):
+        s = san.add_parser(name, help=text); s.add_argument("version_id"); s.add_argument("--why", required=True); s.add_argument("--user", required=True)
     s = sub.add_parser("demo", help="load every synthetic scenario and print outcomes")
     sub.add_parser("serve").add_argument("--port", type=int, default=8000)
     a = ap.parse_args(argv)
@@ -37,7 +68,9 @@ def main(argv=None) -> int:
     svc = Services(Settings())
     wf = Workflow(svc)
     try:
-        if a.cmd == "new-case":
+        if a.cmd == "sanctions":
+            return sanctions_command(svc, a)
+        elif a.cmd == "new-case":
             c = wf.create_case(Actor(a.user, "sponsor", a.tenant), json.loads(Path(a.intake_json).read_text()))
             print(json.dumps({"case_id": c["case_id"], "state": c["state"]}))
         elif a.cmd == "upload":

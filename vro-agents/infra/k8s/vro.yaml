@@ -13,6 +13,9 @@ data:
   TRUSTED_PROXY_COUNT: "1"       # hops of X-Forwarded-For to trust (the ingress)
   VRO_PG_RLS: "1"
   EMBED_PROVIDER: hashing
+  # Sanctions: mount your reviewed sources file (docs/SANCTIONS.md) and import each approved list with
+  # `python -m vro.cli sanctions import` before the first start; the API refuses to start without valid, current lists.
+  VRO_SANCTIONS_CONFIG: /etc/vro/sanctions_sources.yaml
   PDF_OCR: "1"
 ---
 # Example only: create real secrets with your secret manager (external-secrets, sealed-secrets...), never commit them.
@@ -48,8 +51,10 @@ spec:
           livenessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 15, failureThreshold: 3}
           resources: {requests: {cpu: 500m, memory: 768Mi}, limits: {cpu: "2", memory: 2Gi}}
           securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
-          volumeMounts: [{name: tmp, mountPath: /tmp}]
-      volumes: [{name: tmp, emptyDir: {sizeLimit: 512Mi}}]
+          volumeMounts: [{name: tmp, mountPath: /tmp}, {name: sanctions-config, mountPath: /etc/vro, readOnly: true}]
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 512Mi}}
+        - {name: sanctions-config, configMap: {name: vro-sanctions-sources}}   # kubectl create configmap ... --from-file=sanctions_sources.yaml
       topologySpreadConstraints:
         - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: vro-api}}}
 ---
