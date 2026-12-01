@@ -92,6 +92,9 @@ class Settings:
     log_level: str = field(default_factory=lambda: os.environ.get("LOG_LEVEL", "INFO"))
     policy_dir: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_DIR", str(ROOT / "policy")))
     policy_pack: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_PACK", "default"))
+    # "enforced" (always in production/staging): decisions need a signed-off, provenance-complete policy version. "demo": the files on disk.
+    policy_governance: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_GOVERNANCE", ""))
+    policy_benchmark: str = field(default_factory=lambda: os.environ.get("VRO_POLICY_BENCHMARK", ""))   # independently reviewed benchmark file
     # Sanctions lists (docs/SANCTIONS.md). Profile "demo" allows the synthetic list and is only the default in local/test environments;
     # production and staging always use "approved".
     sanctions_profile: str = field(default_factory=lambda: os.environ.get("VRO_SANCTIONS_PROFILE", ""))
@@ -138,6 +141,8 @@ class Settings:
     def __post_init__(self) -> None:
         if is_production(self.app_env):
             self.job_mode = "queue"
+            self.policy_governance = "enforced"
+        self.policy_governance = self.policy_governance or "demo"
         self.job_mode = self.job_mode or "inline"
         if self.job_mode not in ("inline", "queue"):
             raise ValueError(f"VRO_JOB_MODE must be inline or queue, not {self.job_mode!r}")

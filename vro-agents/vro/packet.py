@@ -35,7 +35,7 @@ def build(svc: Services, case_id: str) -> dict:
     unverified = [cite(c["claim_id"]) for c in claims.values() if c["status"] != "TRUSTED"]
     screening = st.query("SELECT subject_name, subject_role, match_name, score, auto_disposition, recommendation, human_disposition, dispositioned_by, rationale, list_version "
                          "FROM screening_results WHERE case_id=? AND superseded_at IS NULL ORDER BY score DESC", (case_id,))
-    approvals = st.query("SELECT gate, approver_id, decision, rationale, conditions, decided_at FROM approvals WHERE case_id=? ORDER BY decided_at", (case_id,))
+    approvals = st.query("SELECT gate, approver_id, decision, rationale, conditions, decided_at, policy_version FROM approvals WHERE case_id=? ORDER BY decided_at", (case_id,))
     plan = svc.case_plan(case_id)
     have = {d["doc_type"] for d in docs.values()}
     chain = st.verify_audit_chain()
@@ -47,7 +47,9 @@ def build(svc: Services, case_id: str) -> dict:
                                           "ce": {d: v["ce"] for d, v in (a["control_effectiveness"] or {}).items()}, "narrative": a["narrative"], "created_at": a["created_at"]},
         "findings": findings, "unverified": [u for u in unverified if u], "screening": screening, "approvals": approvals,
         "required_docs": [{"doc_type": d, "present": d in have} for d in plan["required_docs"]],
-        "policy_version": svc.policy.version, "regulation_refs": plan["regulation_refs"],
+        "policy_version": (a or {}).get("policy_version") or svc.policy.version, "scoring_version": (a or {}).get("scoring_version"),
+        "assumptions": (a or {}).get("assumptions") or [], "regulation_refs": plan["regulation_refs"],
+        "decisions_policy": sorted({x["policy_version"] for x in approvals if x.get("policy_version")}),
         "open_critical": sum(1 for f in findings if f["severity"] == "CRITICAL" and f["disposition"] not in ("REMEDIATED", "ACCEPT_RISK")),
         "audit_chain": chain, "disclaimer": "Decision support only. Regulatory references are engineering inputs marked VERIFY and are not legal advice.",
     }
@@ -70,6 +72,9 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #d5dbe3;padding
 <h2>Sanctions and ownership screening</h2>
 <table><tr><th>Subject</th><th>Role</th><th>Best list candidate</th><th>Score</th><th>System</th><th>Human disposition (G1)</th></tr>
 {% for s in p.screening %}<tr><td>{{ s.subject_name }}</td><td>{{ s.subject_role }}</td><td>{{ s.match_name or '-' }}</td><td>{{ '%.2f'|format(s.score) }}</td><td>{{ s.auto_disposition }} / {{ s.recommendation }}</td><td>{{ s.human_disposition or ('-' if s.auto_disposition=='NO_CANDIDATE' else 'PENDING') }}{% if s.dispositioned_by %} by {{ s.dispositioned_by }}{% endif %}{% if s.rationale %}<br><span class="q">{{ s.rationale }}</span>{% endif %}</td></tr>{% endfor %}</table>
+<h2>Policy and assumptions</h2>
+<p>Assessed under policy <b>{{ p.policy_version }}</b>{% if p.scoring_version %}, scoring <b>{{ p.scoring_version }}</b>{% endif %}.{% if p.decisions_policy %} Decisions recorded under: {{ p.decisions_policy|join(', ') }}.{% endif %}</p>
+{% if p.assumptions %}<ul>{% for x in p.assumptions %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}<p class="small">No unknown inputs were assumed.</p>{% endif %}
 <h2>Evidence on file</h2>
 <table><tr><th>Required document</th><th>Status</th></tr>{% for d in p.required_docs %}<tr><td>{{ d.doc_type }}</td><td>{{ 'provided' if d.present else 'MISSING (scored as zero coverage)' }}</td></tr>{% endfor %}</table>
 <h2>Findings ({{ p.findings|length }})</h2>

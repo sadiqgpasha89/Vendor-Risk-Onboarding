@@ -5,6 +5,7 @@ import json
 
 from ..config import Settings
 from ..documents import BlobStore
+from ..governance import Governance, provenance_problems
 from ..jobs import JobQueue
 from ..ledger import Ledger
 from ..llm_gateway import Gateway
@@ -48,19 +49,37 @@ class Services:
         self.sanctions = sanctions or SanctionsRegistry(self.store, self.settings)
         self.jobs = JobQueue.from_settings(self.store, self.settings)
         self.blobs = BlobStore(self.store)
+        self.governance = Governance(self.store)
         self.tools = ToolRegistry(self.store)
         self._register_tools()
 
     def refresh_policy(self) -> None:
-        """Follow a policy pack activated by another process."""
-        active = self.store.flag("policy_pack", "")
-        if active and active != self.policy.pack_name:
-            self.reload_policy(active)
+        """Follow the policy activation in force, including one made by another process or one whose effective date has just arrived."""
+        active = self.governance.active()
+        if active and active["version"] != self.policy.version:
+            snapshot = self.governance.snapshot(active["version"])
+            if snapshot:
+                self.policy.load(snapshot)
+                self.reset_scoring()
+
+    def policy_problems(self) -> list[str]:
+        """Why this policy may not decide anything (enforced governance only)."""
+        if self.settings.policy_governance != "enforced":
+            return []
+        active = self.governance.active()
+        if not active:
+            return ["no policy version has been activated through sign-off"]
+        if active["version"] != self.policy.version:
+            return [f"the loaded policy {self.policy.version} is not the activated version {active['version']}"]
+        return self.governance.signoff_problems(active["version"]) + provenance_problems(self.policy.snapshot, now().date())
+
+    def reset_scoring(self) -> None:
+        self.scoring = ScoringEngine(self.policy.scoring)
+        self.ledger.policy = self.policy
 
     def reload_policy(self, pack: str | None = None) -> None:
         self.policy.reload(pack)
-        self.scoring = ScoringEngine(self.policy.scoring)
-        self.ledger.policy = self.policy
+        self.reset_scoring()
 
     # ------------------------------------------------------------------ tool implementations (read-mostly)
     def _register_tools(self) -> None:

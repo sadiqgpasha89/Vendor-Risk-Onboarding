@@ -1,7 +1,7 @@
 "use strict";
 /* Dependency-free SPA. Every piece of vendor- or model-derived text is inserted with textContent (never innerHTML) so
    embedded markup or links in untrusted documents cannot execute or exfiltrate (plan GR-020). */
-const ROLES = ["sponsor", "analyst", "senior_analyst", "aml", "infosec", "legal", "manager", "senior_risk", "committee", "head_tprm", "admin", "auditor"];
+const ROLES = ["sponsor", "analyst", "senior_analyst", "aml", "infosec", "legal", "manager", "senior_risk", "committee", "head_tprm", "admin", "auditor", "compliance"];
 const S = { user: sessionStorage.getItem("vro.user") || "ui_user", role: sessionStorage.getItem("vro.role") || "analyst", tenant: "t_demo" };
 const MAIN_STEPS = [["INTAKE_REVIEW", "Intake"], ["SCREENING", "Screening"], ["TIERING", "Tiering"], ["DUE_DILIGENCE", "Due diligence"], ["ASSESSMENT", "Assessment"],
   ["VERIFICATION", "Verification"], ["HUMAN_REVIEW", "Human review"], ["CONTRACTING", "Contracting"], ["FINAL_APPROVAL", "Final approval"], ["MONITORING", "Monitoring"]];

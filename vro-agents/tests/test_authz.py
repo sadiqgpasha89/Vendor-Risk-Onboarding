@@ -14,7 +14,7 @@ from tests.test_deployment import IN_REPO, REPO
 
 PUBLIC = {("GET", "/healthz"), ("GET", "/readyz"), ("GET", "/metrics")}
 SIGNED = {("POST", "/v1/webhooks/{source}")}
-ROLES = ("sponsor", "analyst", "senior_analyst", "aml", "infosec", "legal", "manager", "senior_risk", "committee", "head_tprm", "admin", "auditor")
+ROLES = ("sponsor", "analyst", "senior_analyst", "aml", "infosec", "legal", "manager", "senior_risk", "committee", "head_tprm", "admin", "auditor", "compliance")
 
 
 class Matrix(ApiBase):

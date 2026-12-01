@@ -26,6 +26,33 @@ class ScoringEngine:
         self.version = cfg["scoring_version"]
 
     # ------------------------------------------------------------------ inherent risk
+    def _unknown(self, key: str) -> dict:
+        return (self.cfg.get("unknowns") or {}).get(key) or {}
+
+    def unknown_places(self, intake: VendorIntake) -> list[str]:
+        g = self.cfg["geo_risk"]
+        places = [intake.country_iso2] + [p.strip().upper()[:2] for p in intake.data_access.storage_locations if p.strip()]
+        return sorted({p for p in places if p not in g["high_risk"] and p not in g["low_risk"]})
+
+    def assumptions(self, intake: VendorIntake) -> list[tuple[str, str]]:
+        """(key, statement) for everything this decision had to assume."""
+        da, out = intake.data_access, []
+        if bad := self.unknown_places(intake):
+            out.append(("country", f"country {', '.join(bad)} is not in the country-risk table: scored as unknown"))
+        if "unknown" in da.data_types:
+            out.append(("data_type", "data classification is unknown: treated as the most sensitive class"))
+        if not intake.industry:
+            out.append(("industry", "industry not stated"))
+        elif intake.industry not in self.cfg.get("known_industries", []):
+            out.append(("industry", f"industry '{intake.industry}' is not recognised by the policy"))
+        if not intake.subcontractors and not intake.subcontractors_confirmed_none:
+            out.append(("subcontractors", "no subcontractors listed and their absence is not confirmed"))
+        if not intake.declared_owners:
+            out.append(("ownership", "no beneficial owner declared: ownership screening is incomplete"))
+        if intake.annual_spend_usd is None:
+            out.append(("spend", "annual spend unknown"))
+        return out
+
     def _geo(self, intake: VendorIntake) -> tuple[float, str]:
         g = self.cfg["geo_risk"]
         places = [intake.country_iso2] + [p.strip().upper()[:2] for p in intake.data_access.storage_locations if p.strip()]
@@ -36,12 +63,12 @@ class ScoringEngine:
             elif p in g["low_risk"]:
                 vals.append((g["low_risk"][p], f"{p} low-risk"))
             else:
-                vals.append((g["default"], f"{p} not in country-risk table (default)"))
+                vals.append((self._unknown("country").get("score", g["default"]), f"{p} not in country-risk table (unknown)"))
         return max(vals, key=lambda x: x[0])
 
     def _spend(self, spend: float | None) -> tuple[float, str]:
         if spend is None:
-            return 0.5, "spend unknown (treated as mid materiality)"
+            return self._unknown("spend").get("value", 0.5), "spend unknown (policy value for unknown spend)"
         for band in self.cfg["financial_materiality"]:
             if band["max"] is None or spend < band["max"]:
                 return band["value"], f"annual spend ${spend:,.0f}"
@@ -55,6 +82,8 @@ class ScoringEngine:
         spend, spend_note = self._spend(intake.annual_spend_usd)
         fp = c["fourth_party"]
         fourth = min(fp["cap"], fp["per_subcontractor"] * len(intake.subcontractors))
+        if not intake.subcontractors and not intake.subcontractors_confirmed_none:
+            fourth = self._unknown("subcontractors").get("value", 0.0)
         f = {
             "data_sensitivity": (s["data_sensitivity"][top_data], f"highest data class: {top_data}"),
             "data_volume": (s["data_volume"][da.volume], f"volume: {da.volume}"),
@@ -84,12 +113,17 @@ class ScoringEngine:
             floors.append("pii_and_privileged"); tier = fl["pii_and_privileged"]
         if "payment_card" in da.data_types and tier > fl["payment_card"]:
             floors.append("payment_card"); tier = fl["payment_card"]
+        assumed = self.assumptions(intake)
+        for key, _ in assumed:
+            limit = self._unknown(key).get("tier_floor")
+            if limit and tier > limit:
+                floors.append(f"unknown_{key}"); tier = limit
         top3 = sorted(factors.items(), key=lambda kv: -kv[1]["contribution"])[:3]
         rationale = (f"Inherent score {score}/100 -> T{tier}. Top drivers: "
                      + "; ".join(f"{k} ({v['reason']}, +{v['contribution']})" for k, v in top3)
                      + (f". Tier floor applied: {', '.join(floors)}." if floors else "."))
         return TierProposal(inherent_score=score, tier=tier, factors=factors, floors_applied=floors,
-                            rationale=rationale, scoring_version=self.version)
+                            rationale=rationale, scoring_version=self.version, assumptions=[a for _, a in assumed])
 
     # ------------------------------------------------------------------ control effectiveness
     @staticmethod

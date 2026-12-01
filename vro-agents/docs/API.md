@@ -41,7 +41,9 @@ see [ACCESS_CONTROL.md](ACCESS_CONTROL.md).
 | POST | `/v1/admin/sanctions/{vid}/{action}` | `admin` | `activate` (rollback or accept a held version) or `resolve` (a failed refresh), with `rationale` |
 | GET | `/v1/admin/status` | `admin` | Switches, policy, audit chain |
 | POST | `/v1/admin/kill-switch` | `kill_switch` | Stop all agents or one |
-| POST | `/v1/admin/policy/requests` | `policy_activate` | Request a policy pack activation |
+| GET | `/v1/admin/policy` | `policy_activate` or `policy_signoff_compliance` or `policy_signoff_legal` or `policy_signoff_risk_owner` | Governance state, problems, requests and sign-offs |
+| POST | `/v1/admin/policy/requests/{aid}/signoffs` | `policy_signoff_compliance` or `policy_signoff_legal` or `policy_signoff_risk_owner` | Sign a request in one `capacity` |
+| POST | `/v1/admin/policy/requests` | `policy_activate` | Request activation of a `pack` (optional `effective_from`) or rollback to a `version` |
 | POST | `/v1/admin/policy/requests/{aid}/eval` | `policy_activate` | Run the evaluation gate |
 | POST | `/v1/admin/policy/requests/{aid}/approve` | `policy_activate`, second person | Activate |
 | POST | `/v1/admin/sweep` | `admin` | SLA, staleness and audit sweep (queued as a job in queue mode) |

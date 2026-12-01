@@ -1,0 +1,15 @@
+# SYNTHETIC benchmark: fictional vendors, labels written by the code's authors. Regression evidence only. It is NOT regulatory validation and
+# cannot support a production sign-off. A reviewed benchmark sets kind: reviewed, independent: true, reviewed_by, and its own case folders
+# (each with intake.json and docs/).
+kind: synthetic
+independent: false
+reviewed_by: ""
+thresholds: {tier_accuracy: 1.0, precision: 1.0, recall: 1.0}
+cases:
+  - {id: clean_t2, dir: ../data/synth/vendors/clean_t2, expected_tier: 2, absent_rules: [SEC-005, SEC-006, DOC-001, CON-audit_rights]}
+  - {id: soc2_scope_excluded, dir: ../data/synth/vendors/soc2_scope_excluded, expected_tier: 2, expected_rules: [SEC-005], absent_rules: [SEC-006, DOC-001]}
+  - {id: soc2_exception_cc6, dir: ../data/synth/vendors/soc2_exception_cc6, expected_tier: 2, expected_rules: [SEC-006], absent_rules: [SEC-005]}
+  - {id: missing_evidence, dir: ../data/synth/vendors/missing_evidence, expected_tier: 2}
+  - {id: contract_gaps, dir: ../data/synth/vendors/contract_gaps, expected_tier: 2, expected_rules: [CON-audit_rights, CON-dora_termination_rights, CON-breach-hours]}
+  - {id: financial_distress, dir: ../data/synth/vendors/financial_distress, expected_tier: 1}
+  - {id: injection_visible, dir: ../data/synth/vendors/injection_visible, expected_tier: 2, expected_rules: [DOC-001, SEC-005]}
